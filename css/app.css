@@ -256,11 +256,13 @@ small { font-size: .78em; }
 .lift-diff.up { color: var(--lime); }
 .lift-diff.down { color: var(--danger); }
 .lift-diff small { display: block; font-size: 12px; font-weight: 700; margin-top: 3px; }
-.history li { display: grid; grid-template-columns: 1fr auto; gap: 2px 10px; padding: 11px 0; border-top: 1px solid var(--line); }
-.history li span { color: var(--muted); font-size: 14px; }
-.history li b { text-align: right; }
-.history li i { grid-column: 2; text-align: right; font-style: normal; font-size: 12.5px; font-weight: 700; color: var(--muted); }
-.history li i.base { color: var(--lime); }
+.history li { border-top: 1px solid var(--line); }
+.hist-row { width: 100%; display: grid; grid-template-columns: 1fr auto; gap: 2px 10px; padding: 11px 0; border: 0; background: none; text-align: left; transition: background .15s; }
+.hist-row:active { background: var(--card-2); }
+.hist-row span { color: var(--muted); font-size: 14px; }
+.hist-row b { text-align: right; }
+.hist-row i { grid-column: 2; text-align: right; font-style: normal; font-size: 12.5px; font-weight: 700; color: var(--muted); }
+.hist-row i.base { color: var(--lime); }
 
 /* ---------- forms + sheet ---------- */
 .form { display: flex; flex-direction: column; gap: 12px; }

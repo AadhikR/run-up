@@ -757,12 +757,45 @@ function exHistory(key, dayItemId) {
     ${x ? `<button class="btn" data-action="increase" data-key="${esc(key)}">${icon('plus')}New weight</button><button class="btn ghost" data-action="edit-exercise" data-key="${esc(key)}">Edit</button>` : ''}
     ${day ? `<button class="btn danger" data-action="remove-from-day" data-id="${dayItemId}">Remove from ${DAY_NAME[day]}</button>` : ''}
   </div>
-  ${h ? `<h3>History</h3><ul class="history">${[...h.entries].reverse().map((e, i, arr) => {
-    const prev = arr[i + 1];
+  <div class="card-head" style="margin:20px 0 4px"><h3 style="margin:0">History</h3><button class="link" data-action="log-entry" data-key="${esc(key)}">+ Add past entry</button></div>
+  ${h && h.entries.length ? `<p class="fine" style="margin:0 0 6px">Tap an entry to edit or delete it.</p><ul class="history">${h.entries.map((e, i) => ({ e, i })).reverse().map(({ e, i }) => {
+    const prev = h.entries[i - 1];
     const tag = !prev ? '<i class="base">baseline</i>' : e.weight > prev.weight ? `<i class="up">${C.signed(e.weight - prev.weight, 1)} kg</i>` : e.weight < prev.weight ? `<i class="down">${C.signed(e.weight - prev.weight, 1)} kg</i>` : '<i>sets/reps</i>';
-    return `<li><span>${C.fmtDay(e.date)} ${C.parseISO(e.date).getFullYear()}</span><b>${kgs(e.weight)} kg, ${e.sets} × ${e.reps}</b>${tag}</li>`;
-  }).join('')}</ul>` : ''}`;
+    return `<li><button class="hist-row" data-action="log-entry" data-key="${esc(key)}" data-idx="${i}"><span>${C.fmtDay(e.date)} ${C.parseISO(e.date).getFullYear()}</span><b>${kgs(e.weight)} kg, ${e.sets} × ${e.reps}</b>${tag}</button></li>`;
+  }).join('')}</ul>` : '<p class="empty">No entries yet.</p>'}`;
 }
+// Edit, add or delete one entry in an exercise's progress log.
+function logEntrySheet(key, idx) {
+  const h = state.gym.history[key], x = lib()[key];
+  const e = idx != null ? h.entries[idx] : { date: C.isoDate(), weight: x ? x.weight : '', sets: x ? x.sets : 3, reps: x ? x.reps : 10 };
+  return `<h2 id="sheet-title">${idx != null ? 'Edit entry' : 'Add past entry'}</h2>
+  <p class="muted">${esc((h || x).name)}${idx === 0 ? ', baseline' : ''}</p>
+  <form data-form="log-entry" class="form">
+    <input type="hidden" name="key" value="${esc(key)}"><input type="hidden" name="idx" value="${idx ?? ''}">
+    <label>Date<input type="date" name="date" required max="${C.isoDate()}" value="${e.date}"></label>
+    <div class="three">
+      <label>Weight (kg)<input name="weight" inputmode="decimal" required value="${e.weight !== '' ? kgs(e.weight) : ''}"></label>
+      <label>Sets<input name="sets" inputmode="numeric" required value="${e.sets}"></label>
+      <label>Reps<input name="reps" inputmode="numeric" required value="${e.reps}"></label>
+    </div>
+    <button class="btn wide" type="submit">${idx != null ? 'Save entry' : 'Add entry'}</button>
+  </form>
+  <div class="sheet-actions">
+    ${idx != null ? `<button class="btn danger" data-action="delete-entry" data-key="${esc(key)}" data-idx="${idx}">Delete entry</button>` : ''}
+    <button class="btn ghost" data-action="ex-history" data-key="${esc(key)}">Back</button>
+  </div>`;
+}
+// After editing the log: keep it in date order and keep the exercise's current weight in step
+// with its latest entry. The earliest entry is always the baseline.
+function tidyLog(key) {
+  const h = state.gym.history[key];
+  if (!h) return;
+  h.entries.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+  if (!h.entries.length) { delete state.gym.history[key]; return; }
+  const last = h.entries[h.entries.length - 1], x = lib()[key];
+  if (x) Object.assign(x, { weight: last.weight, sets: last.sets, reps: last.reps });
+}
+
 // Records a change in an exercise's history. The very first entry is the baseline.
 function recordLift(name, weight, sets, reps, { correction = false } = {}) {
   const k = C.exKey(name), today = C.isoDate();
@@ -1016,6 +1049,16 @@ const actions = {
     await save(); closeSheet(); rerender(); toast(`${x.name} deleted`);
   },
   increase: (el) => openSheet(increaseSheet(el.dataset.key), bindIncrease),
+  'log-entry': (el) => openSheet(logEntrySheet(el.dataset.key, el.dataset.idx != null ? Number(el.dataset.idx) : null)),
+  'delete-entry': async (el) => {
+    const key = el.dataset.key, h = state.gym.history[key], i = Number(el.dataset.idx);
+    if (!confirm(i === 0 && h.entries.length > 1 ? 'Delete this entry? The next entry becomes your baseline.' : 'Delete this entry?')) return;
+    h.entries.splice(i, 1);
+    tidyLog(key);
+    await save(); rerender();
+    if (state.gym.history[key] || lib()[key]) openSheet(exHistory(key)); else closeSheet();
+    toast('Entry deleted');
+  },
   'remove-from-day': async (el) => {
     const d = DAYS.find((x) => state.gym.days[x].some((i) => i.id === el.dataset.id));
     const item = state.gym.days[d].find((i) => i.id === el.dataset.id);
@@ -1121,6 +1164,22 @@ const forms = {
     await save(); closeSheet(); rerender();
     const d = weight - before;
     toast(d ? `${x.name}: ${kgs(weight)} kg (${d > 0 ? '+' : '−'}${kgs(Math.abs(d))}) recorded` : `${x.name}: ${sets} × ${reps} recorded`);
+  },
+  'log-entry': async (f) => {
+    const key = f.key.value, weight = num(f.weight.value), sets = parseInt(f.sets.value, 10), reps = parseInt(f.reps.value, 10);
+    if (!f.date.value) return toast('Pick a date');
+    if (!(weight >= 0)) return toast('Enter the weight in kg (0 for bodyweight)');
+    if (!(sets > 0 && reps > 0)) return toast('Enter sets and reps as whole numbers');
+    const h = state.gym.history[key] || (state.gym.history[key] = { name: lib()[key].name, entries: [] });
+    const entry = { date: f.date.value, weight, sets, reps };
+    if (f.idx.value !== '') h.entries[Number(f.idx.value)] = entry;
+    else {
+      const same = h.entries.findIndex((e) => e.date === entry.date);
+      if (same >= 0) h.entries[same] = entry; else h.entries.push(entry);
+    }
+    tidyLog(key);
+    await save(); rerender(); openSheet(exHistory(key));
+    toast(f.idx.value !== '' ? 'Entry saved' : 'Entry added');
   },
   'add-to-day': async (f) => {
     const key = f.key.value;
