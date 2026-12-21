@@ -402,3 +402,14 @@ i.est { font-style: normal; font-size: 10.5px; font-weight: 800; color: var(--li
 .slab.pin b, .slab.pin span { color: var(--lime-ink); }
 .slab:active { transform: scale(.93); }
 .stack-default { grid-template-columns: 1fr 1fr auto; }
+
+/* ---------- gym: done / skipped ---------- */
+.session-btns { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.session-btns .btn { min-height: 52px; font-size: 16px; }
+.session-state { display: flex; align-items: center; gap: 8px; padding: 12px 4px; color: var(--lime); font-weight: 700; }
+.session-state .ic { width: 20px; height: 20px; stroke-width: 2.6; }
+.session-state small { color: var(--muted); font-weight: 600; }
+.session-state .link { margin-left: auto; font-size: 15px; }
+.session-state.skipped { color: var(--danger); }
+.wd.skip { background: rgba(255, 107, 87, .14); color: var(--danger); }
+.wd.skip .ic { width: 16px; height: 16px; stroke-width: 3; }
