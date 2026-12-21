@@ -1,0 +1,196 @@
+// Pure calculations: dates, energy, weight trends, running and gym metrics.
+// Formulas and their sources are noted inline so the numbers can be checked.
+
+export const DAY_MS = 86400000;
+
+// ---------- dates (local, stored as YYYY-MM-DD) ----------
+export function isoDate(d = new Date()) {
+  const z = new Date(d.getTime() - d.getTimezoneOffset() * 60000);
+  return z.toISOString().slice(0, 10);
+}
+export function parseISO(s) {
+  const [y, m, d] = s.split('-').map(Number);
+  return new Date(y, m - 1, d);
+}
+export function daysBetween(a, b) {
+  return Math.round((parseISO(b) - parseISO(a)) / DAY_MS);
+}
+export function addDays(s, n) {
+  const d = parseISO(s);
+  d.setDate(d.getDate() + n);
+  return isoDate(d);
+}
+// Weeks run Monday to Sunday.
+export function weekStart(s) {
+  const d = parseISO(s);
+  d.setDate(d.getDate() - ((d.getDay() + 6) % 7));
+  return isoDate(d);
+}
+export function ageOn(dob, on = isoDate()) {
+  const [y, m, d] = dob.split('-').map(Number);
+  const [Y, M, D] = on.split('-').map(Number);
+  let a = Y - y;
+  if (M < m || (M === m && D < d)) a--;
+  return a;
+}
+
+// ---------- formatting ----------
+export const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+export const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+export function fmtDate(s, withYear = false) {
+  const d = parseISO(s);
+  return `${d.getDate()} ${MONTHS[d.getMonth()]}${withYear ? ' ' + d.getFullYear() : ''}`;
+}
+export function fmtDay(s) {
+  const d = parseISO(s);
+  return `${WEEKDAYS[d.getDay()]} ${d.getDate()} ${MONTHS[d.getMonth()]}`;
+}
+export function fmtDuration(sec) {
+  sec = Math.round(sec);
+  const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = sec % 60;
+  return h ? `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}` : `${m}:${String(s).padStart(2, '0')}`;
+}
+export function fmtPace(secPerKm) {
+  if (!isFinite(secPerKm) || secPerKm <= 0) return '–';
+  const m = Math.floor(secPerKm / 60), s = Math.round(secPerKm % 60);
+  return s === 60 ? `${m + 1}:00` : `${m}:${String(s).padStart(2, '0')}`;
+}
+export function parseDuration(str) {
+  // accepts h:mm:ss, mm:ss or plain minutes
+  const parts = String(str).trim().split(':').map(Number);
+  if (parts.some(isNaN)) return NaN;
+  if (parts.length === 1) return parts[0] * 60;
+  if (parts.length === 2) return parts[0] * 60 + parts[1];
+  return parts[0] * 3600 + parts[1] * 60 + parts[2];
+}
+export const round = (n, dp = 1) => Math.round(n * 10 ** dp) / 10 ** dp;
+export const signed = (n, dp = 1) => (n > 0 ? '+' : n < 0 ? '−' : '±') + Math.abs(round(n, dp)).toFixed(dp);
+
+// ---------- energy ----------
+// Mifflin-St Jeor (1990) resting metabolic rate.
+export function bmr({ kg, heightCm, age, sex }) {
+  return 10 * kg + 6.25 * heightCm - 5 * age + (sex === 'female' ? -161 : 5);
+}
+
+// ACSM metabolic equations. Running: VO2 = 0.2·v + 3.5 (v in m/min);
+// walking below ~8 km/h: VO2 = 0.1·v + 3.5. 1 L O2 ≈ 5 kcal.
+// "Net" removes the resting 3.5 ml/kg/min you'd burn anyway, which is what a run adds
+// to your day and what you need to eat back. For running it works out to ≈1 kcal per kg per km.
+export function runCalories(run, kg) {
+  const min = (run.movingTime || 0) / 60;
+  if (!min || !run.distance) return { gross: 0, net: 0, source: 'none' };
+  const v = run.distance / min;
+  const resting = (3.5 * kg * min * 5) / 1000;
+  let gross;
+  if (run.calories) gross = run.calories;
+  else gross = (((v < 134 ? 0.1 : 0.2) * v + 3.5) * kg * min * 5) / 1000;
+  return {
+    gross: Math.round(gross),
+    net: Math.round(Math.max(0, gross - resting)),
+    source: run.calories ? 'Strava' : 'estimate',
+  };
+}
+
+// ---------- weight ----------
+export function sortWeights(ws) {
+  return [...ws].sort((a, b) => (a.date < b.date ? -1 : 1));
+}
+export function weightOn(ws, date) {
+  // weigh-in closest to the date (either side)
+  let best = null, bestGap = Infinity;
+  for (const w of ws) { const g = Math.abs(daysBetween(w.date, date)); if (g < bestGap) { best = w; bestGap = g; } }
+  return (best || { kg: 65 }).kg;
+}
+export function linreg(pts) {
+  const n = pts.length;
+  let sx = 0, sy = 0, sxx = 0, sxy = 0;
+  for (const p of pts) { sx += p.x; sy += p.y; sxx += p.x * p.x; sxy += p.x * p.y; }
+  const den = n * sxx - sx * sx;
+  const slope = den ? (n * sxy - sx * sy) / den : 0;
+  return { slope, intercept: (sy - slope * sx) / n };
+}
+// Trend from a least-squares line over the last 4 weeks of entries (falls back to the
+// last 8 entries when the last 4 weeks are sparse).
+export function weightTrend(ws) {
+  if (ws.length < 3) return null;
+  const last = ws[ws.length - 1].date;
+  let win = ws.filter((w) => daysBetween(w.date, last) <= 28);
+  let window = '4 weeks';
+  if (win.length < 4) { win = ws.slice(-8); window = 'last 8 entries'; }
+  const pts = win.map((w) => ({ x: daysBetween(win[0].date, w.date), y: w.kg }));
+  const span = pts[pts.length - 1].x;
+  if (span < 4) return null;
+  const { slope, intercept } = linreg(pts);
+  return { perWeek: slope * 7, from: win[0].date, n: win.length, window, smoothed: intercept + slope * span };
+}
+export function movingAvg(ws, days = 7) {
+  return ws.map((w, i) => {
+    let sum = 0, n = 0;
+    for (let j = i; j >= 0 && daysBetween(ws[j].date, w.date) < days; j--) { sum += ws[j].kg; n++; }
+    return { date: w.date, kg: sum / n };
+  });
+}
+export function weeklyAverages(ws) {
+  const map = new Map();
+  for (const w of ws) {
+    const k = weekStart(w.date);
+    if (!map.has(k)) map.set(k, []);
+    map.get(k).push(w.kg);
+  }
+  const weeks = [...map.entries()].sort((a, b) => (a[0] < b[0] ? -1 : 1))
+    .map(([week, arr]) => ({ week, avg: arr.reduce((s, x) => s + x, 0) / arr.length, n: arr.length, min: Math.min(...arr), max: Math.max(...arr) }));
+  weeks.forEach((w, i) => { w.delta = i ? w.avg - weeks[i - 1].avg : null; w.gapWeeks = i ? daysBetween(weeks[i - 1].week, w.week) / 7 : 0; });
+  return weeks;
+}
+// Rate guidance. Gaining: ~0.25–0.5 % of body weight per week (≈1–2 %/month), the
+// range suggested for newer lifters to keep fat gain low (Helms, Aragon et al.).
+// Losing: 0.5–1 %/week preserves lean mass (Garthe 2011; Helms 2014).
+export function rateGuide(goalType, kg) {
+  if (goalType === 'gain') return { lo: 0.0025 * kg, hi: 0.005 * kg };
+  if (goalType === 'lose') return { lo: -0.01 * kg, hi: -0.005 * kg };
+  return { lo: -0.1, hi: 0.1 };
+}
+// ~7700 kcal per kg of body-mass change (a rough rule; real gains include lean tissue).
+export const KCAL_PER_KG = 7700;
+
+// ---------- running ----------
+export const paceOf = (r) => (r.distance ? r.movingTime / (r.distance / 1000) : 0);
+// Daniels & Gilbert VDOT from a single performance.
+export function vdot(distanceM, timeSec) {
+  const t = timeSec / 60;
+  if (t < 8 || distanceM < 1500) return null;
+  const v = distanceM / t;
+  const vo2 = -4.6 + 0.182258 * v + 0.000104 * v * v;
+  const pct = 0.8 + 0.1894393 * Math.exp(-0.012778 * t) + 0.2989558 * Math.exp(-0.1932605 * t);
+  return vo2 / pct;
+}
+// Riegel (1981): T2 = T1 · (D2/D1)^1.06
+export const riegel = (t1, d1, d2) => t1 * (d2 / d1) ** 1.06;
+
+export function weeklyKm(runs, weeks = 12, today = isoDate()) {
+  const cur = weekStart(today);
+  const out = [];
+  for (let i = weeks - 1; i >= 0; i--) out.push({ week: addDays(cur, -7 * i), km: 0, count: 0 });
+  const idx = new Map(out.map((w, i) => [w.week, i]));
+  for (const r of runs) {
+    const i = idx.get(weekStart(r.date));
+    if (i !== undefined) { out[i].km += r.distance / 1000; out[i].count++; }
+  }
+  return out;
+}
+// Acute:chronic workload ratio by distance: last 7 days vs the weekly average of the
+// last 28. Ratios above ~1.3–1.5 have been linked to higher injury risk (Gabbett 2016);
+// treat it as a nudge, not a rule.
+export function loadRatio(runs, today = isoDate()) {
+  const km = (from) => runs.filter((r) => r.date > addDays(today, -from) && r.date <= today).reduce((s, r) => s + r.distance / 1000, 0);
+  const first = runs.reduce((m, r) => (r.date < m ? r.date : m), today);
+  if (daysBetween(first, today) < 21) return null;
+  const acute = km(7), chronic = km(28) / 4;
+  if (!chronic) return null;
+  return { acute, chronic, ratio: acute / chronic };
+}
+
+// ---------- gym ----------
+// Epley estimated one-rep max.
+export const epley = (w, reps) => (reps <= 1 ? w : w * (1 + reps / 30));
+export const exKey = (name) => name.trim().toLowerCase().replace(/\s+/g, ' ');
