@@ -40,7 +40,8 @@ async function inflate(blob, format) {
 const textOf = (buf) => new TextDecoder().decode(buf).replace(/^\uFEFF/, '');
 
 // ---------- GPX ----------
-export function parseGpx(text, fallbackName = 'Run') {
+// scale: multiply GPS distances so the total matches Strava's (filtered) distance.
+export function parseGpx(text, fallbackName = 'Run', scale = 1) {
   const doc = new DOMParser().parseFromString(text, 'application/xml');
   if (doc.getElementsByTagName('parsererror').length) throw new ImportError('That GPX file couldn’t be read.');
   const tag = (el, name) => el.getElementsByTagName(name)[0];
@@ -63,7 +64,7 @@ export function parseGpx(text, fallbackName = 'Run') {
   const route = [pts[0]];
   for (let i = 1; i < pts.length; i++) {
     const a = pts[i - 1], b = pts[i];
-    const d = haversine(a, b), dt = (b.t - a.t) / 1000;
+    const d = haversine(a, b) * scale, dt = (b.t - a.t) / 1000;
     dist += d; sDist += d;
     if (dt > 0 && d / dt >= 0.5) { moving += dt; sMove += dt; } // standing still doesn't count
     if (b.ele != null && eleRef != null) { // ignore GPS elevation noise under 2 m
@@ -270,7 +271,11 @@ async function importZip(file, state, stats, onProgress) {
       delete run.file;
       if (e && /\.gpx(\.gz)?$/i.test(e.name)) {
         try {
-          const g = parseGpx(textOf(await maybeGunzip(e.name, await zipRead(file, e))));
+          const text = textOf(await maybeGunzip(e.name, await zipRead(file, e)));
+          let g = parseGpx(text);
+          // GPS jitter makes raw tracks read long; line the splits up with Strava's distance.
+          const k = run.distance / g.distance;
+          if (Math.abs(1 - k) > 0.01 && k > 0.5 && k < 1.5) g = parseGpx(text, undefined, k);
           Object.assign(run, { polyline: g.polyline, splits: g.splits, maxHr: run.maxHr || g.maxHr, avgHr: run.avgHr || g.avgHr, elev: run.elev || g.elev });
         } catch { stats.noRoute++; }
       } else stats.noRoute++;

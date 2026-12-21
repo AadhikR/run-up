@@ -1,6 +1,6 @@
 // Offline support. App files: network first (so updates show up), cache as fallback.
 // Fonts and the map library: cache first. Strava and map tiles: never cached here.
-const CACHE = 'run-up-v3';
+const CACHE = 'run-up-v4';
 const SHELL = [
   './', './index.html', './css/app.css', './manifest.webmanifest',
   './js/app.js', './js/calc.js', './js/db.js', './js/strava.js', './js/charts.js', './js/importer.js',
@@ -21,7 +21,8 @@ self.addEventListener('fetch', (e) => {
 
   if (url.origin === location.origin) {
     e.respondWith(
-      fetch(req).then((res) => {
+      // no-cache: always ask the server whether a file changed, so updates show up right away
+      fetch(new Request(req.url, { cache: 'no-cache', credentials: 'same-origin' })).then((res) => {
         if (res.ok) { const copy = res.clone(); caches.open(CACHE).then((c) => c.put(req, copy)); }
         return res;
       }).catch(() => caches.match(req, { ignoreSearch: true }).then((r) => r || caches.match('./index.html')))
