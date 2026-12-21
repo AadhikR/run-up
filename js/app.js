@@ -232,7 +232,6 @@ function weekDelta() {
   const wa = C.weeklyAverages(weights());
   if (wa.length < 2) return '–';
   const last = wa[wa.length - 1];
-  if (last.gapWeeks !== 1) return '–';
   return `${C.signed(last.delta, 1)}<small>kg</small>`;
 }
 
@@ -373,7 +372,6 @@ function viewWeight() {
   const w = weights(), p = state.profile;
   const kg = latestKg();
   const t = C.weightTrend(w);
-  const bmi = p.height && kg ? kg / (p.height / 100) ** 2 : null;
   const wa = C.weeklyAverages(w).reverse();
   const ranges = [['1m', '1M'], ['3m', '3M'], ['6m', '6M'], ['all', 'All']];
 
@@ -384,23 +382,22 @@ function viewWeight() {
     <button class="btn" type="submit" aria-label="Save weigh-in">${icon('check')}</button>
   </form>
   ${w.length ? `
-  <div class="tiles two left">
+  <div class="tiles">
     <div class="tile">${icon('scale')}<span class="tile-lab">Now</span><span class="tile-num">${kg}<small>kg</small></span></div>
     <div class="tile">${icon('trend')}<span class="tile-lab">Since ${C.fmtDate(w[0].date)}</span><span class="tile-num">${C.signed(kg - w[0].kg)}<small>kg</small></span></div>
-    <div class="tile">${icon('bolt')}<span class="tile-lab">Trend</span><span class="tile-num">${t ? C.signed(t.perWeek, 2) : '–'}<small>kg/wk</small></span></div>
-    <div class="tile">${icon('heart')}<span class="tile-lab">BMI</span><span class="tile-num">${bmi ? C.round(bmi, 1) : '–'}</span></div>
+    <div class="tile">${icon('bolt')}<span class="tile-lab">Avg per week</span><span class="tile-num">${t ? C.signed(t.perWeek, 2) : '–'}<small>kg</small></span></div>
   </div>
   <section class="card">
     <div class="seg" role="group" aria-label="Chart range">${ranges.map(([k, l]) => `<button data-action="weight-range" data-range="${k}" aria-pressed="${ui.weightRange === k}">${l}</button>`).join('')}</div>
     <div id="weight-chart" class="chart"></div>
-    <p class="legend"><span class="key dot"></span>weigh-in <span class="key line"></span>7-day average${p.goalWeight ? ' <span class="key goal"></span>goal' : ''}</p>
+    <p class="legend"><span class="key dot"></span>weigh-in <span class="key dot est"></span>filled in <span class="key line"></span>7-day average${p.goalWeight ? ' <span class="key goal"></span>goal' : ''}</p>
   </section>
   <section class="card flush">
     <div class="card-head pad"><h2>Weekly averages</h2></div>
     <ul class="weeks">${wa.map((x) => {
       const end = C.addDays(x.week, 6);
-      const gap = x.gapWeeks > 1 ? `<li class="gap">No entries for ${x.gapWeeks - 1} week${x.gapWeeks > 2 ? 's' : ''}</li>` : '';
-      return `<li class="week-row"><span class="wk">${C.fmtDate(x.week)} – ${C.fmtDate(end)}<small>${x.n} weigh-in${x.n > 1 ? 's' : ''}</small></span><span class="wk-avg">${C.round(x.avg, 2).toFixed(2)}</span><span class="wk-delta ${x.delta > 0 ? 'up' : x.delta < 0 ? 'down' : ''}">${x.delta == null ? '' : C.signed(x.delta, 2)}</span></li>${gap}`;
+      const note = x.n ? `${x.n} weigh-in${x.n > 1 ? 's' : ''}${x.est ? `, ${x.est} day${x.est > 1 ? 's' : ''} filled in` : ''}` : 'filled in from nearby weigh-ins';
+      return `<li class="week-row${x.n ? '' : ' est'}"><span class="wk">${C.fmtDate(x.week)} – ${C.fmtDate(end)}<small>${note}</small></span><span class="wk-avg">${C.round(x.avg, 2).toFixed(2)}</span><span class="wk-delta ${x.delta > 0 ? 'up' : x.delta < 0 ? 'down' : ''}">${x.delta == null ? '' : C.signed(x.delta, 2)}</span></li>`;
     }).join('')}</ul>
   </section>
   <section class="card flush">
@@ -412,16 +409,16 @@ function viewWeight() {
 function afterWeight() {
   const el = $('#weight-chart');
   if (!el) return;
-  const w = weights();
-  const avg = C.movingAvg(w, 7);
+  const daily = C.dailySeries(weights());
+  const avg = C.movingAvg(daily, 7);
   const days = { '1m': 31, '3m': 92, '6m': 183 }[ui.weightRange];
   const from = days ? C.addDays(C.isoDate(), -days) : '0000';
-  const idx = w.findIndex((x) => x.date >= from);
-  const dots = idx < 0 ? [] : w.slice(idx), line = idx < 0 ? [] : avg.slice(idx);
+  const inRange = daily.filter((d) => d.date >= from);
+  const dots = inRange.filter((d) => d.real), est = inRange.filter((d) => !d.real), line = avg.filter((d) => d.date >= from);
   const g = state.profile.goalWeight;
   const visibleGoal = g && dots.length && Math.abs(g - dots[dots.length - 1].kg) < Math.max(4, (Math.max(...dots.map((d) => d.kg)) - Math.min(...dots.map((d) => d.kg))) * 1.5);
   if (dots.length < 2) { el.innerHTML = `<p class="empty">Not enough weigh-ins in this range.</p>`; return; }
-  weightChart(el, { dots, line, goal: g, goalVisible: visibleGoal });
+  weightChart(el, { dots, est, line, goal: g, goalVisible: visibleGoal });
 }
 function weightEdit(date) {
   const x = state.weights.find((w) => w.date === date);
@@ -982,6 +979,23 @@ document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeSheet
 let resizeT;
 window.addEventListener('resize', () => { clearTimeout(resizeT); resizeT = setTimeout(() => after[tab] && after[tab](), 150); });
 
+// iPhone home-screen apps can draw under the status bar while reporting a zero top
+// safe-area inset, which hides the header. Measure it, and add the bar's height if needed.
+function fixTopInset() {
+  const probe = document.createElement('div');
+  probe.style.cssText = 'position:fixed;top:0;left:0;width:1px;height:env(safe-area-inset-top);visibility:hidden;pointer-events:none';
+  document.body.appendChild(probe);
+  const env = probe.getBoundingClientRect().height;
+  probe.remove();
+  const standalone = navigator.standalone || matchMedia('(display-mode: standalone)').matches;
+  const root = document.documentElement.style;
+  const fullHeight = Math.max(innerHeight, document.documentElement.clientHeight) >= screen.height - 4;
+  if (standalone && /iPhone/.test(navigator.userAgent) && env < 20 && fullHeight) {
+    const h = screen.height;
+    root.setProperty('--safe-t', `${h >= 874 ? 62 : h >= 852 ? 59 : h >= 812 ? 50 : 20}px`);
+  } else root.removeProperty('--safe-t');
+}
+
 // ---------- start ----------
 async function init() {
   try { state = await loadState(); } catch { state = null; }
@@ -992,6 +1006,8 @@ async function init() {
   state.strava = { ...d.strava, ...state.strava };
   state.gym = { ...d.gym, ...state.gym, days: { ...d.gym.days, ...state.gym.days } };
   persist();
+  fixTopInset();
+  window.addEventListener('resize', fixTopInset);
   if (!views[tab]) tab = 'home';
   render();
 

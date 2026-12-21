@@ -18,7 +18,7 @@ function niceTicks(min, max, count = 4) {
 export function weightChart(el, opts) {
   const W = Math.max(280, el.clientWidth || 340), H = 210;
   const m = { t: 14, r: 12, b: 26, l: 34 };
-  const all = [...opts.dots, ...opts.line];
+  const all = [...opts.dots, ...(opts.est || []), ...opts.line];
   if (all.length < 2) { el.innerHTML = '<p class="empty">Add two or more weights to see the chart.</p>'; return; }
   const xs = all.map((p) => parseISO(p.date).getTime());
   let x0 = Math.min(...xs), x1 = Math.max(...xs);
@@ -37,7 +37,8 @@ export function weightChart(el, opts) {
   const xl = [dates[0], dates[Math.floor(dates.length / 2)], dates[dates.length - 1]];
   const xLabels = xl.map((p, i) => `<text x="${X(p.date)}" y="${H - 6}" class="axis" text-anchor="${['start', 'middle', 'end'][i]}">${fmtDate(p.date)}</text>`).join('');
   const goal = opts.goal && opts.goalVisible ? `<line x1="${m.l}" x2="${W - m.r}" y1="${Y(opts.goal)}" y2="${Y(opts.goal)}" class="goal-line"/><text x="${W - m.r}" y="${Y(opts.goal) - 5}" class="axis goal-text" text-anchor="end">Goal ${opts.goal}</text>` : '';
-  const dots = opts.dots.map((p) => `<circle cx="${X(p.date)}" cy="${Y(p.kg)}" r="2.6" class="dot"/>`).join('');
+  const dots = (opts.est || []).map((p) => `<circle cx="${X(p.date)}" cy="${Y(p.kg)}" r="1.5" class="dot est"/>`).join('')
+    + opts.dots.map((p) => `<circle cx="${X(p.date)}" cy="${Y(p.kg)}" r="2.6" class="dot"/>`).join('');
   const path = opts.line.map((p, i) => `${i ? 'L' : 'M'}${X(p.date).toFixed(1)},${Y(p.kg).toFixed(1)}`).join('');
 
   el.innerHTML = `
@@ -49,14 +50,15 @@ export function weightChart(el, opts) {
       <line class="cursor" y1="${m.t}" y2="${H - m.b}" x1="-10" x2="-10"/>
     </svg>`;
   const svg = el.querySelector('svg'), cursor = el.querySelector('.cursor'), readout = el.querySelector('.chart-readout');
-  const pts = opts.dots.map((p, i) => ({ ...p, x: X(p.date), avg: opts.line[i] ? opts.line[i].kg : null }));
+  const avgBy = new Map(opts.line.map((p) => [p.date, p.kg]));
+  const pts = [...opts.dots, ...(opts.est || [])].map((p) => ({ ...p, x: X(p.date), avg: avgBy.get(p.date) }));
   const show = (evt) => {
     const r = svg.getBoundingClientRect();
     const x = ((evt.clientX - r.left) / r.width) * W;
     let best = pts[0];
     for (const p of pts) if (Math.abs(p.x - x) < Math.abs(best.x - x)) best = p;
     cursor.setAttribute('x1', best.x); cursor.setAttribute('x2', best.x); cursor.classList.add('on');
-    readout.innerHTML = `<b>${best.kg} kg</b> on ${esc(fmtDate(best.date, true))}${best.avg ? `, 7-day avg ${round(best.avg, 1)}` : ''}`;
+    readout.innerHTML = `<b>${round(best.kg, 1)} kg</b>${best.real === false ? ' (filled in)' : ''} on ${esc(fmtDate(best.date, true))}${best.avg ? `, 7-day avg ${round(best.avg, 1)}` : ''}`;
     readout.classList.add('on');
   };
   svg.addEventListener('pointermove', show);

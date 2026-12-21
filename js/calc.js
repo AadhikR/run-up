@@ -109,37 +109,47 @@ export function linreg(pts) {
   const slope = den ? (n * sxy - sx * sy) / den : 0;
   return { slope, intercept: (sy - slope * sx) / n };
 }
-// Trend from a least-squares line over the last 4 weeks of entries (falls back to the
-// last 8 entries when the last 4 weeks are sparse).
-export function weightTrend(ws) {
-  if (ws.length < 3) return null;
-  const last = ws[ws.length - 1].date;
-  let win = ws.filter((w) => daysBetween(w.date, last) <= 28);
-  let window = '4 weeks';
-  if (win.length < 4) { win = ws.slice(-8); window = 'last 8 entries'; }
-  const pts = win.map((w) => ({ x: daysBetween(win[0].date, w.date), y: w.kg }));
-  const span = pts[pts.length - 1].x;
-  if (span < 4) return null;
-  const { slope, intercept } = linreg(pts);
-  return { perWeek: slope * 7, from: win[0].date, n: win.length, window, smoothed: intercept + slope * span };
+// One value per day from the first weigh-in to the last. Days without a weigh-in are filled
+// on a straight line between the weigh-ins either side (real: false marks those).
+export function dailySeries(ws) {
+  const out = [];
+  for (let i = 0; i < ws.length; i++) {
+    const a = ws[i], b = ws[i + 1];
+    out.push({ date: a.date, kg: a.kg, real: true });
+    if (!b) break;
+    const gap = daysBetween(a.date, b.date);
+    for (let k = 1; k < gap; k++) out.push({ date: addDays(a.date, k), kg: a.kg + ((b.kg - a.kg) * k) / gap, real: false });
+  }
+  return out;
 }
-export function movingAvg(ws, days = 7) {
-  return ws.map((w, i) => {
-    let sum = 0, n = 0;
-    for (let j = i; j >= 0 && daysBetween(ws[j].date, w.date) < days; j--) { sum += ws[j].kg; n++; }
-    return { date: w.date, kg: sum / n };
+// Average weekly change since the first weigh-in: a straight-line fit through every day.
+export function weightTrend(ws) {
+  const days = dailySeries(ws);
+  if (days.length < 8) return null;
+  const { slope } = linreg(days.map((d, i) => ({ x: i, y: d.kg })));
+  return { perWeek: slope * 7, from: ws[0].date, n: ws.length };
+}
+export function movingAvg(days, len = 7) {
+  // expects one entry per day (see dailySeries)
+  let sum = 0;
+  return days.map((d, i) => {
+    sum += d.kg;
+    if (i >= len) sum -= days[i - len].kg;
+    return { date: d.date, kg: sum / Math.min(i + 1, len) };
   });
 }
+// Weekly (Mon–Sun) averages over the filled daily series, so every week has a value.
 export function weeklyAverages(ws) {
   const map = new Map();
-  for (const w of ws) {
-    const k = weekStart(w.date);
-    if (!map.has(k)) map.set(k, []);
-    map.get(k).push(w.kg);
+  for (const d of dailySeries(ws)) {
+    const k = weekStart(d.date);
+    if (!map.has(k)) map.set(k, { sum: 0, days: 0, real: 0 });
+    const w = map.get(k);
+    w.sum += d.kg; w.days++; if (d.real) w.real++;
   }
   const weeks = [...map.entries()].sort((a, b) => (a[0] < b[0] ? -1 : 1))
-    .map(([week, arr]) => ({ week, avg: arr.reduce((s, x) => s + x, 0) / arr.length, n: arr.length, min: Math.min(...arr), max: Math.max(...arr) }));
-  weeks.forEach((w, i) => { w.delta = i ? w.avg - weeks[i - 1].avg : null; w.gapWeeks = i ? daysBetween(weeks[i - 1].week, w.week) / 7 : 0; });
+    .map(([week, w]) => ({ week, avg: w.sum / w.days, n: w.real, est: w.days - w.real }));
+  weeks.forEach((w, i) => { w.delta = i ? w.avg - weeks[i - 1].avg : null; });
   return weeks;
 }
 // Rate guidance. Gaining: ~0.25–0.5 % of body weight per week (≈1–2 %/month), the
