@@ -377,7 +377,7 @@ function viewWeight() {
   const wa = C.weeklyAverages(w).reverse();
   const ranges = [['1m', '1M'], ['3m', '3M'], ['6m', '6M'], ['all', 'All']];
 
-  return `${header('Weight')}
+  return `${header('Weight', `<button class="btn ghost" data-action="paste-weights">${icon('down')}Paste</button>`)}
   <form data-form="weight" class="weigh-in">
     <label class="kg"><span>Weight (kg)</span><input name="kg" inputmode="decimal" required placeholder="${kg ?? '65.0'}" autocomplete="off"></label>
     <label class="date"><span>Date</span><input type="date" name="date" required max="${C.isoDate()}" value="${C.isoDate()}"></label>
@@ -407,7 +407,7 @@ function viewWeight() {
     <details class="entries"><summary class="pad">All weigh-ins (${w.length})</summary>
       <ul>${[...w].reverse().map((x) => `<li><button class="entry" data-action="edit-weight" data-date="${x.date}"><span>${C.fmtDay(x.date)} ${C.parseISO(x.date).getFullYear()}</span><b>${x.kg} kg</b></button></li>`).join('')}</ul>
     </details>
-  </section>` : `<button class="prompt" data-action="open-settings">${icon('down')}Bring in past weigh-ins: Settings → Restore from file</button>`}`;
+  </section>` : `<button class="prompt" data-action="paste-weights">${icon('down')}Paste in your past weigh-ins</button>`}`;
 }
 function afterWeight() {
   const el = $('#weight-chart');
@@ -435,6 +435,48 @@ function weightEdit(date) {
     <button class="btn wide" type="submit">Save weigh-in</button>
   </form>
   <div class="sheet-actions"><button class="btn danger" data-action="delete-weight" data-date="${date}">Delete weigh-in</button></div>`;
+}
+
+// Reads pasted lines such as "1  9 March Monday  60", "2026-03-09 60.2" or "9/3/2026 60".
+const MONTH_KEYS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+function parseWeighins(text) {
+  const today = C.isoDate(), yNow = +today.slice(0, 4), out = new Map();
+  const mon = 'jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec';
+  const patterns = [
+    [new RegExp(`\\b(\\d{4})-(\\d{1,2})-(\\d{1,2})\\b`), (m) => [+m[1], +m[2] - 1, +m[3]]],
+    [new RegExp(`\\b(\\d{1,2})(?:st|nd|rd|th)?\\s+(${mon})[a-z]*\\.?(?:,?\\s+(\\d{4}))?`, 'i'), (m) => [m[3] ? +m[3] : null, MONTH_KEYS.indexOf(m[2].toLowerCase()), +m[1]]],
+    [new RegExp(`\\b(${mon})[a-z]*\\.?\\s+(\\d{1,2})(?:st|nd|rd|th)?(?:,?\\s+(\\d{4}))?`, 'i'), (m) => [m[3] ? +m[3] : null, MONTH_KEYS.indexOf(m[1].toLowerCase()), +m[2]]],
+    [/\b(\d{1,2})\/(\d{1,2})(?:\/(\d{2,4}))?\b/, (m) => [m[3] ? (+m[3] < 100 ? 2000 + +m[3] : +m[3]) : null, +m[2] - 1, +m[1]]],
+  ];
+  for (const line of text.split(/\r?\n/)) {
+    let hit = null, ymd = null;
+    for (const [re, fn] of patterns) { const m = line.match(re); if (m) { hit = m; ymd = fn(m); break; } }
+    if (!hit) continue;
+    let [y, mo, d] = ymd;
+    const nums = (line.replace(hit[0], ' ').match(/\d+(?:[.,]\d+)?/g) || []).map((n) => parseFloat(n.replace(',', '.'))).filter((n) => n >= 25 && n <= 250);
+    if (!nums.length || mo < 0) continue;
+    const iso = (yy) => `${yy}-${String(mo + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+    if (y == null) { y = yNow; if (iso(y) > today) y--; } // no year given: the most recent such date
+    if (new Date(y, mo, d).getDate() !== d) continue;
+    out.set(iso(y), { date: iso(y), kg: nums[nums.length - 1] });
+  }
+  return [...out.values()].sort((a, b) => (a.date < b.date ? -1 : 1));
+}
+function pasteSheet() {
+  return `<h2 id="sheet-title">Paste weigh-ins</h2>
+  <p class="fine">One weigh-in per line with a date and weight, like “9 March 60.2” or “2026-03-09 60.2”.</p>
+  <form data-form="paste-weights" class="form">
+    <textarea name="text" rows="8" class="paste" placeholder="9 March Monday 60&#10;10 March Tuesday 60.1" autocomplete="off"></textarea>
+    <p class="preview" id="paste-preview">Paste your list above.</p>
+    <button class="btn wide" type="submit">Add weigh-ins</button>
+  </form>`;
+}
+function bindPastePreview() {
+  const f = $('form[data-form="paste-weights"]');
+  f.text.addEventListener('input', () => {
+    const list = parseWeighins(f.text.value);
+    $('#paste-preview').innerHTML = list.length ? `Found <b>${list.length}</b> weigh-ins, ${C.fmtDate(list[0].date, true)} to ${C.fmtDate(list[list.length - 1].date, true)}` : 'No dates with weights found yet.';
+  });
 }
 
 // ----- gym -----
@@ -550,10 +592,9 @@ async function importRuns(files) {
     const r = await importFiles(files, state, (m) => toast(m, 0));
     await save();
     rerender();
-    const parts = [];
-    if (r.added) parts.push(`added ${r.added} run${r.added > 1 ? 's' : ''}`);
-    if (r.updated) parts.push(`updated ${r.updated}`);
-    let msg = parts.length ? `Strava import: ${parts.join(', ')}.` : 'No new runs found in that file.';
+    const already = r.existing + r.updated;
+    let msg = r.added ? `Added ${r.added} new run${r.added > 1 ? 's' : ''}.` : 'No new runs.';
+    if (already) msg += ` ${already} already in the app, not duplicated.`;
     if (r.noRoute) msg += ` ${r.noRoute} ${r.noRoute > 1 ? 'have' : 'has'} no route map (watch FIT files aren’t supported; distance, time and heart rate still came through).`;
     if (r.notRuns) msg += ` Skipped ${r.notRuns} non-run activit${r.notRuns > 1 ? 'ies' : 'y'}.`;
     if (r.errors.length) msg += ` ${r.errors[0]}`;
@@ -625,8 +666,13 @@ function settingsSheet() {
 const views = { home: viewHome, run: viewRun, weight: viewWeight, gym: viewGym };
 const after = { run: afterRun, weight: afterWeight };
 // #view is the scrolling area (the page itself never scrolls; see app.css).
-function render(animate = false) {
+const TAB_ORDER = ['home', 'run', 'gym', 'weight'];
+function setNav() {
   document.querySelectorAll('.tabbar button').forEach((b) => b.setAttribute('aria-current', b.dataset.tab === tab ? 'page' : 'false'));
+  $('.tabbar').style.setProperty('--i', TAB_ORDER.indexOf(tab));
+}
+function render(animate = false) {
+  setNav();
   const v = $('#view');
   v.classList.remove('enter');
   v.innerHTML = views[tab]();
@@ -636,7 +682,9 @@ function render(animate = false) {
 }
 function go(t) {
   if (t === tab) { $('#view').scrollTo({ top: 0, behavior: 'smooth' }); return; }
-  tab = t; localStorage.setItem('tab', t); render(true); $('#view').scrollTop = 0;
+  tab = t; localStorage.setItem('tab', t);
+  setNav(); // move the highlight right away, then build the screen on the next frame
+  requestAnimationFrame(() => { render(true); $('#view').scrollTop = 0; });
 }
 function rerender() { const v = $('#view'), y = v.scrollTop; render(); v.scrollTop = y; }
 
@@ -710,6 +758,7 @@ async function finishConnect(ret) {
 const actions = {
   'open-settings': () => openSheet(settingsSheet()),
   'import-open': () => openSheet(importSheet()),
+  'paste-weights': () => openSheet(pasteSheet(), bindPastePreview),
   'close-sheet': closeSheet,
   'add-run': () => openSheet(runForm(), bindRunPreview),
   'edit-run': (el) => { const r = state.runs.find((x) => x.id === el.dataset.id); openSheet(runForm(r), bindRunPreview); },
@@ -803,6 +852,17 @@ const forms = {
     if (existing) existing.kg = kg; else state.weights.push({ date: f.date.value, kg });
     await save(); rerender();
     toast(existing ? `Updated ${C.fmtDate(f.date.value)} to ${kg} kg` : `Saved ${kg} kg`);
+  },
+  'paste-weights': async (f) => {
+    const list = parseWeighins(f.text.value);
+    if (!list.length) return toast('No dates with weights found. Use one per line, like “9 March 60.2”.', 5000);
+    let added = 0, updated = 0;
+    for (const w of list) {
+      const ex = state.weights.find((x) => x.date === w.date);
+      if (!ex) { state.weights.push(w); added++; } else if (ex.kg !== w.kg) { ex.kg = w.kg; updated++; }
+    }
+    await save(); closeSheet(); rerender();
+    toast(`Added ${added} weigh-in${added === 1 ? '' : 's'}${updated ? `, updated ${updated}` : ''}`, 4000);
   },
   'weight-edit': async (f) => {
     const kg = num(f.kg.value);

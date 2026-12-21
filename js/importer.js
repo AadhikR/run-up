@@ -239,7 +239,7 @@ function fromGpx(text, fileName) {
 
 // Main entry: any mix of .gpx, .gpx.gz, .zip (archive) and activities.csv files.
 export async function importFiles(fileList, state, onProgress = () => {}) {
-  const stats = { added: 0, updated: 0, routes: 0, skipped: 0, notRuns: 0, noRoute: 0, errors: [] };
+  const stats = { added: 0, updated: 0, existing: 0, routes: 0, skipped: 0, notRuns: 0, noRoute: 0, errors: [] };
   for (const file of fileList) {
     const name = file.name || 'file';
     try {
@@ -265,8 +265,12 @@ async function importZip(file, state, stats, onProgress) {
     const runs = runsFromCsv(textOf(await zipRead(file, csvEntry)));
     const prefix = csvEntry.name.slice(0, csvEntry.name.length - 'activities.csv'.length);
     let i = 0;
+    const have = new Map(state.runs.filter((r) => r.stravaId).map((r) => [r.stravaId, r]));
     for (const run of runs) {
       onProgress(`Importing runs ${++i}/${runs.length}`);
+      // already in the app with its route: nothing to do, skip the GPS file entirely
+      const ex = have.get(run.stravaId);
+      if (ex && ex.polyline) { stats.existing++; continue; }
       const e = run.file && (byName.get(prefix + run.file) || byName.get(run.file));
       delete run.file;
       if (e && /\.gpx(\.gz)?$/i.test(e.name)) {
