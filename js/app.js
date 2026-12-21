@@ -2,6 +2,7 @@ import * as C from './calc.js';
 import { loadState, saveState, persist } from './db.js';
 import * as S from './strava.js';
 import { weightChart, barChart, sparkline, routeSvg } from './charts.js';
+import { importFiles } from './importer.js';
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -106,7 +107,7 @@ function insights() {
   }
   // running
   const runs = state.runs;
-  if (!runs.length) out.push({ area: 'Running', text: 'Connect Strava in Settings or add a run to get running insights.' });
+  if (!runs.length) out.push({ area: 'Running', text: 'Import your runs from Strava, or add one, in the Running tab to get running insights.' });
   else {
     const lr = C.loadRatio(runs);
     if (lr) {
@@ -231,7 +232,7 @@ function viewRun() {
   const pred = racePredictions();
   const lr = C.loadRatio(state.runs);
   const connected = !!s.refresh;
-  const actions = `${connected ? `<button class="btn ghost" data-action="sync">Sync Strava</button>` : ''}<button class="btn" data-action="add-run">Add run</button>`;
+  const actions = `<button class="btn ghost" data-action="import-open">Import</button><button class="btn" data-action="add-run">Add run</button>`;
 
   let list = '', month = '';
   for (const r of runs) {
@@ -247,8 +248,8 @@ function viewRun() {
   }
 
   return `${header('Running', actions)}
-  ${connected ? `<p class="status">Strava: ${esc(s.athlete || 'connected')}${s.lastSync ? `, synced to ${C.fmtDate(C.isoDate(new Date(s.lastSync * 1000)))}` : ''}</p>`
-    : `<button class="prompt" data-action="open-settings">Connect Strava in Settings to pull in your runs, pace and routes</button>`}
+  ${connected ? `<p class="status">Strava: ${esc(s.athlete || 'connected')}${s.lastSync ? `, synced to ${C.fmtDate(C.isoDate(new Date(s.lastSync * 1000)))}` : ''}. <button class="link" data-action="sync">Sync now</button></p>`
+    : runs.length ? '' : `<button class="prompt" data-action="import-open">Bring in your Strava runs: import a run’s GPX file, or your whole history from Strava’s archive</button>`}
   <section class="block">
     <div class="split">
       <div><p class="big-line"><b>${C.round(cur.km, 1)}</b> km this week</p><p class="muted">${cur.count} runs, last week ${C.round(prev.km, 1)} km</p></div>
@@ -324,7 +325,7 @@ function runDetail(r) {
   ${r.polyline ? `<div id="map" class="map"></div>` : ''}
   ${splits.length ? `<h3>Splits</h3><table class="splits"><thead><tr><th>km</th><th>Pace</th><th>Climb</th>${splits.some((s) => s.hr) ? '<th>bpm</th>' : ''}</tr></thead><tbody>
     ${splits.map((s, i) => `<tr><td>${i + 1}${s.distance < 950 ? ` <small>(${Math.round(s.distance)} m)</small>` : ''}</td><td>${C.fmtPace(s.movingTime / (s.distance / 1000))}</td><td>${s.elev != null ? `${s.elev > 0 ? '+' : ''}${Math.round(s.elev)} m` : ''}</td>${splits.some((x) => x.hr) ? `<td>${s.hr ? Math.round(s.hr) : ''}</td>` : ''}</tr>`).join('')}
-  </tbody></table>` : r.source === 'strava' && !r.detailed ? `<p class="fine" id="detail-loading">Loading splits and calories from Strava…</p>` : ''}
+  </tbody></table>` : r.source === 'strava' && !r.detailed && state.strava.refresh ? `<p class="fine" id="detail-loading">Loading splits and calories from Strava…</p>` : ''}
   <div class="sheet-actions">
     ${r.source === 'manual' ? `<button class="btn ghost" data-action="edit-run" data-id="${esc(r.id)}">Edit</button>` : ''}
     <button class="btn danger" data-action="delete-run" data-id="${esc(r.id)}">${r.source === 'strava' ? 'Remove from app' : 'Delete run'}</button>
@@ -524,6 +525,45 @@ function syncExerciseWeights(name, weight, sets, reps, exceptId) {
   for (const d of DAYS) for (const x of state.gym.days[d]) if (x.id !== exceptId && C.exKey(x.name) === k) x.weight = weight;
 }
 
+// ----- import from Strava files -----
+function importSheet() {
+  return `<h2 id="sheet-title">Import from Strava</h2>
+  <h3>A new run</h3>
+  <ol class="steps">
+    <li>In Safari, open your run on <b>strava.com</b>. If you don’t see the ⋯ menu, tap <b>aA → Request Desktop Website</b>.</li>
+    <li>Tap <b>⋯ → Export GPX</b>, then <b>Download</b>. It saves to Files → Downloads.</li>
+    <li>Tap <b>Choose files</b> below and pick it. You can pick several at once.</li>
+  </ol>
+  <p class="fine">Shortcut: add <b>/export_gpx</b> to the end of a run’s address, e.g. strava.com/activities/123/export_gpx.</p>
+  <h3>All your past runs</h3>
+  <ol class="steps">
+    <li>On strava.com go to <b>Settings → My Account → Download or Delete Your Account → Get Started → Request Your Archive</b>.</li>
+    <li>Strava emails you a link, usually within a few hours. Download the zip to Files.</li>
+    <li>Tap <b>Choose files</b> and pick the zip. Runs you already have are updated, not duplicated.</li>
+  </ol>
+  <label class="btn wide file">Choose files<input type="file" multiple data-action="import-runs" hidden></label>
+  <p class="fine">Imported from a GPX file: distance, time, pace, route, per-km splits and heart rate. Strava’s calorie figure isn’t in GPX files, so the app estimates it. The archive includes Strava’s calories.</p>`;
+}
+async function importRuns(files) {
+  closeSheet();
+  toast('Importing…', 0);
+  try {
+    const r = await importFiles(files, state, (m) => toast(m, 0));
+    await save();
+    rerender();
+    const parts = [];
+    if (r.added) parts.push(`added ${r.added} run${r.added > 1 ? 's' : ''}`);
+    if (r.updated) parts.push(`updated ${r.updated}`);
+    let msg = parts.length ? `Strava import: ${parts.join(', ')}.` : 'No new runs found in that file.';
+    if (r.noRoute) msg += ` ${r.noRoute} ${r.noRoute > 1 ? 'have' : 'has'} no route map (watch FIT files aren’t supported; distance, time and heart rate still came through).`;
+    if (r.notRuns) msg += ` Skipped ${r.notRuns} non-run activit${r.notRuns > 1 ? 'ies' : 'y'}.`;
+    if (r.errors.length) msg += ` ${r.errors[0]}`;
+    toast(msg, 6000);
+  } catch (e) {
+    toast(e.message || 'Import failed.', 6000);
+  }
+}
+
 // ----- settings -----
 function settingsSheet() {
   const p = state.profile, s = state.strava;
@@ -552,6 +592,8 @@ function settingsSheet() {
 
   <section class="settings-sec">
     <h3>Strava</h3>
+    ${s.refresh ? '' : `<p class="fine">Import runs from Strava files on the Running tab. Automatic sync is below, but Strava only allows it for paying subscribers.</p>`}
+    <details class="fallback" ${s.refresh ? 'open' : ''}><summary>Automatic sync (needs a Strava subscription)</summary>
     ${s.refresh ? `<p>Connected as <b>${esc(s.athlete || 'you')}</b>.</p>
       <div class="sheet-actions"><button class="btn" data-action="sync">Sync now</button><button class="btn ghost" data-action="disconnect-strava">Disconnect</button></div>`
     : `<p class="fine">Create your own Strava API app at strava.com/settings/api, set its Authorization Callback Domain to <b>${esc(location.hostname)}</b>, then paste its Client ID and Client Secret here. They stay on this phone.</p>
@@ -566,6 +608,7 @@ function settingsSheet() {
         <p class="fine">Copy the full address from that browser page (it contains “code=”), paste it here, and tap Finish.</p>
         <form data-form="paste-code" class="form"><input name="url" placeholder="https://…?state=…&code=…" autocomplete="off"><button class="btn ghost wide" type="submit">Finish connecting</button></form>
       </details>`}
+    </details>
   </section>
 
   <section class="settings-sec">
@@ -663,6 +706,7 @@ async function finishConnect(ret) {
 
 const actions = {
   'open-settings': () => openSheet(settingsSheet()),
+  'import-open': () => openSheet(importSheet()),
   'close-sheet': closeSheet,
   'add-run': () => openSheet(runForm(), bindRunPreview),
   'edit-run': (el) => { const r = state.runs.find((x) => x.id === el.dataset.id); openSheet(runForm(r), bindRunPreview); },
@@ -837,6 +881,7 @@ document.addEventListener('click', (e) => {
 });
 document.addEventListener('change', (e) => {
   if (e.target.matches('input[data-action="import"]') && e.target.files[0]) importBackup(e.target.files[0]);
+  if (e.target.matches('input[data-action="import-runs"]') && e.target.files.length) importRuns([...e.target.files]);
 });
 document.addEventListener('submit', (e) => {
   const f = e.target.closest('form[data-form]');

@@ -25,18 +25,16 @@ folder. Don't upload that file.
 
 Hosting only serves the app's files. Your weights, runs and workouts never leave your phone.
 
-## 2. Create your Strava API app (about 3 minutes)
+## 2. Request your Strava archive (2 minutes, then wait)
 
-1. Open https://www.strava.com/settings/api while logged in to Strava.
-2. Fill in:
-   - **Application Name:** Run Up
-   - **Category:** Training
-   - **Website:** your app address from step 1
-   - **Authorization Callback Domain:** `<your-username>.github.io` (no `https://`, no `/run-up`)
-3. Save. Keep this page open: you'll need the **Client ID** (a number) and **Client Secret**.
-   Don't share the secret or post it anywhere. The app only stores it on your phone.
+Strava's API needs a paid subscription, so Run Up imports Strava's own files instead.
 
-## 3. Install on the phone and connect
+1. On strava.com (on a computer, or Safari with *Request Desktop Website*), go to **Settings → My Account →
+   Download or Delete Your Account → Get Started → Request Your Archive**.
+2. Strava emails you a download link, usually within a few hours. Download the zip and put it in
+   iCloud Drive, or AirDrop it to the phone.
+
+## 3. Install on the phone and import
 
 1. Open your app address on the phone:
    - **iPhone:** use Safari, tap Share → *Add to Home Screen*.
@@ -48,10 +46,10 @@ Hosting only serves the app's files. Your weights, runs and workouts never leave
    This loads your 127 weigh-ins and your birthday. Do this **before** logging anything new, because restoring
    replaces what's in the app.
 4. In Settings, add your **height** and **goal weight**, and save.
-5. In Settings → Strava, paste the Client ID and Secret, then tap **Connect Strava** and approve.
-   - If Strava opens in a browser and sends you back there instead of the app, copy that page's full
-     address (it contains `code=`). Back in the app, open *Strava sent me back to a browser*, paste it and tap *Finish connecting*.
-6. The first sync pulls all your past runs. After that, tap **Sync Strava** on the Running tab.
+5. On the **Running** tab, tap **Import → Choose files** and pick the archive zip. That loads every past run,
+   with routes, splits, heart rate and Strava's calories.
+6. **After each new run:** in Safari, open the run on strava.com, then tap **⋯ → Export GPX → Download**. If you don't see the ⋯ menu, tap *aA → Request Desktop Website*.
+   Then in Run Up, tap **Import** and pick the file. Importing the same run again updates it; it never duplicates.
 
 ## Good habits
 
