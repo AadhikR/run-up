@@ -33,8 +33,10 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 main {
-  position: absolute; inset: 0; overflow-y: auto; overscroll-behavior-y: contain; -webkit-overflow-scrolling: touch;
-  padding: calc(var(--safe-t) + 12px) max(18px, calc((100% - 560px) / 2)) calc(var(--nav-bottom) + var(--nav-h) + 24px);
+  /* the scroll area stops above the island, so the nav never covers content */
+  position: absolute; top: 0; left: 0; right: 0; bottom: calc(var(--nav-bottom) + var(--nav-h) + 10px);
+  overflow-y: auto; overscroll-behavior-y: contain; -webkit-overflow-scrolling: touch;
+  padding: calc(var(--safe-t) + 12px) max(18px, calc((100% - 560px) / 2)) 16px;
   outline: none;
 }
 main.enter > * { animation: rise .32s var(--ease) both; }
