@@ -1,10 +1,10 @@
 // Offline support. App files: network first (so updates show up), cache as fallback.
 // Fonts and the map library: cache first. Strava and map tiles: never cached here.
-const CACHE = 'run-up-v6';
+const CACHE = 'run-up-v7';
 const SHELL = [
   './', './index.html', './css/app.css', './manifest.webmanifest',
   './js/app.js', './js/calc.js', './js/db.js', './js/strava.js', './js/charts.js', './js/importer.js',
-  './icons/icon-192.png', './icons/icon-512.png', './icons/apple-touch-icon.png',
+  './icons/bolt-192.png', './icons/bolt-512.png', './icons/bolt-180.png',
 ];
 
 self.addEventListener('install', (e) => {

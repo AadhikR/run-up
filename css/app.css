@@ -11,7 +11,8 @@
   --lime-dim: rgba(197, 242, 58, .13);
   --danger: #FF6B57;
   --font: 'Urbanist', system-ui, -apple-system, 'Segoe UI', sans-serif;
-  --nav-h: 66px;
+  --nav-h: 64px;
+  --nav-bottom: max(14px, calc(env(safe-area-inset-bottom, 0px) - 4px));
   --safe-b: env(safe-area-inset-bottom, 0px);
   --safe-t: env(safe-area-inset-top, 0px);
   --r-card: 24px;
@@ -22,19 +23,18 @@
 * { box-sizing: border-box; }
 html, body { height: 100%; }
 html { -webkit-text-size-adjust: 100%; background: var(--bg); }
-/* App shell: the page itself never scrolls, only #view does. This keeps the tab bar
-   pinned on iPhone home-screen apps, where fixed bottom bars drift. */
+/* App shell: pinned to all four screen edges (iPhone home-screen apps get 100vh wrong
+   and leave a gap). The page never scrolls; only #view does, under a floating nav. */
 body {
-  margin: 0; height: 100vh; height: 100dvh; overflow: hidden;
-  display: flex; flex-direction: column;
+  margin: 0; position: fixed; inset: 0; overflow: hidden;
   background: var(--bg); color: var(--text);
   font: 500 16px/1.45 var(--font);
   -webkit-tap-highlight-color: transparent;
   -webkit-font-smoothing: antialiased;
 }
 main {
-  flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior-y: contain; -webkit-overflow-scrolling: touch;
-  padding: calc(var(--safe-t) + 12px) max(18px, calc((100% - 560px) / 2)) 28px;
+  position: absolute; inset: 0; overflow-y: auto; overscroll-behavior-y: contain; -webkit-overflow-scrolling: touch;
+  padding: calc(var(--safe-t) + 12px) max(18px, calc((100% - 560px) / 2)) calc(var(--nav-bottom) + var(--nav-h) + 24px);
   outline: none;
 }
 main.enter > * { animation: rise .32s var(--ease) both; }
@@ -289,14 +289,28 @@ textarea.copy { font-size: 13px; margin: 12px 0 4px; resize: none; }
 .sheet-panel h3 { margin-top: 18px; }
 
 /* ---------- toast ---------- */
-.toast { position: fixed; left: 16px; right: 16px; bottom: calc(var(--nav-h) + var(--safe-b) + 14px); max-width: 520px; margin: 0 auto; background: #2A2E2A; color: var(--text); border-radius: 16px; padding: 13px 16px; font-size: 15px; font-weight: 600; z-index: 40; box-shadow: 0 8px 30px rgba(0, 0, 0, .5); animation: rise .25s var(--ease); }
+.toast { position: fixed; left: 16px; right: 16px; bottom: calc(var(--nav-bottom) + var(--nav-h) + 12px); max-width: 520px; margin: 0 auto; background: #2A2E2A; color: var(--text); border-radius: 16px; padding: 13px 16px; font-size: 15px; font-weight: 600; z-index: 40; box-shadow: 0 8px 30px rgba(0, 0, 0, .5); animation: rise .25s var(--ease); }
 
-/* ---------- tab bar ---------- */
-.tabbar { flex: none; display: grid; grid-template-columns: repeat(4, 1fr); background: #0F110F; border-top: 1px solid #1C1F1C; padding-bottom: var(--safe-b); }
-.tabbar button { border: 0; background: none; height: var(--nav-h); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; color: #6E756B; font-size: 12px; font-weight: 700; transition: color .2s; }
-.tabbar .ic { width: 24px; height: 24px; transition: transform .25s var(--ease); }
-.tabbar button[aria-current="page"] { color: var(--lime); }
-.tabbar button[aria-current="page"] .ic { transform: translateY(-1px) scale(1.08); }
+/* ---------- tab bar: floating island ---------- */
+.tabbar {
+  position: absolute; z-index: 20; left: 50%; transform: translateX(-50%);
+  bottom: var(--nav-bottom); width: min(calc(100% - 32px), 420px); height: var(--nav-h);
+  display: flex; gap: 4px; padding: 6px; border-radius: 999px;
+  background: rgba(30, 33, 30, .82); -webkit-backdrop-filter: blur(18px) saturate(1.4); backdrop-filter: blur(18px) saturate(1.4);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, .55), inset 0 0 0 1px rgba(255, 255, 255, .07);
+}
+.tabbar button {
+  flex: 1 1 0; min-width: 0; border: 0; background: none; border-radius: 999px;
+  display: flex; align-items: center; justify-content: center; gap: 7px;
+  color: #80877D; font-size: 14px; font-weight: 800;
+  transition: flex-grow .35s var(--ease), background-color .3s var(--ease), color .2s;
+}
+.tabbar button span { max-width: 0; overflow: hidden; white-space: nowrap; opacity: 0; transition: max-width .35s var(--ease), opacity .2s; }
+.tabbar .ic { width: 23px; height: 23px; }
+.tabbar button[aria-current="page"] { flex-grow: 2.1; background: var(--lime); color: var(--lime-ink); }
+.tabbar button[aria-current="page"] span { max-width: 90px; opacity: 1; }
+.tabbar button[aria-current="page"] .ic { stroke-width: 2.3; }
+.tabbar button:active { transform: scale(.95); }
 
 @media (max-width: 360px) {
   .hero-num { font-size: 48px; }
