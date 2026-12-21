@@ -1,6 +1,6 @@
 // Offline support. App files: network first (so updates show up), cache as fallback.
 // Fonts and the map library: cache first. Strava and map tiles: never cached here.
-const CACHE = 'run-up-v17';
+const CACHE = 'run-up-v18';
 const SHELL = [
   './', './index.html', './css/app.css', './manifest.webmanifest',
   './js/app.js', './js/calc.js', './js/db.js', './js/strava.js', './js/charts.js', './js/importer.js',

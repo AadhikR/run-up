@@ -144,9 +144,10 @@ function insights() {
   const lifts = liftSummaries();
   if (!lifts.length) out.push({ area: 'Gym', text: 'Write your routine on the Gym tab.' });
   else {
-    const recent = state.gym.sessions.filter((x) => C.daysBetween(x.date, today) < 28);
-    const skippedN = recent.filter((x) => x.status === 'skipped').length, doneN = recent.length - skippedN;
-    if (skippedN) out.push({ area: 'Gym', text: `Last 4 weeks: ${doneN} workout${doneN === 1 ? '' : 's'} done, ${skippedN} skipped.` });
+    const missed = {};
+    for (const [date, keys] of Object.entries(state.gym.skips || {})) if (C.daysBetween(date, today) < 28) keys.forEach((k) => { missed[k] = (missed[k] || 0) + 1; });
+    const top = Object.entries(missed).sort((a, b) => b[1] - a[1]).slice(0, 2).map(([k, n]) => `${(lib()[k] || state.gym.history[k] || { name: k }).name} ${n}×`);
+    if (top.length) out.push({ area: 'Gym', text: `Skipped in the last 4 weeks: ${top.join(', ')}.` });
     const stale = lifts.filter((l) => C.daysBetween(l.lastUp || l.base.date, today) >= 14 && l.cur.weight > 0);
     if (stale.length) out.push({ area: 'Gym', text: `${stale.slice(0, 2).map((l) => l.name).join(' and ')}: try +2.5 kg.` });
     const up = lifts.filter((l) => l.diff > 0);
@@ -224,7 +225,7 @@ function viewHome() {
   const wk = C.weeklyKm(state.runs, 1)[0];
   const ws = C.weekStart(today);
   const done = state.gym.sessions.filter((s) => s.status !== 'skipped');
-  const skipped = new Set(state.gym.sessions.filter((s) => s.status === 'skipped').map((s) => s.date));
+  const skipped = new Set([...state.gym.sessions.filter((s) => s.status === 'skipped').map((s) => s.date), ...Object.keys(state.gym.skips || {})]);
   const gymThisWeek = done.filter((s) => s.date >= ws).length;
   // which days this week had a run or a gym session
   const active = new Set([...state.runs.map((r) => r.date), ...done.map((s) => s.date)]);
@@ -573,6 +574,7 @@ const daysUsing = (key) => DAYS.filter((d) => state.gym.days[d].some((i) => i.ke
 function migrateGym(g) {
   g.library = g.library || {};
   g.dayNames = g.dayNames || {};
+  g.skips = g.skips || {}; // { 'YYYY-MM-DD': [exercise keys not done that day] }
   g.plates = g.plates && g.plates.length ? g.plates : [...DEFAULT_PLATES];
   if (g.bar == null) g.bar = 20;
   for (const [k, h] of Object.entries(g.history || {})) {
@@ -594,6 +596,9 @@ function viewGym() {
   const isToday = day === todayKey();
   const date = C.addDays(C.weekStart(C.isoDate()), DAYS.indexOf(day)); // this week's date for the chosen day
   const session = state.gym.sessions.find((s) => s.date === date);
+  const canLog = date <= C.isoDate(); // today or earlier this week
+  const daySkips = state.gym.skips[date] || [];
+  const doneCount = items.filter((i) => !daySkips.includes(i.key)).length;
   const lifts = liftSummaries();
   const dayName = state.gym.dayNames[day];
   const all = libList();
@@ -607,9 +612,10 @@ function viewGym() {
         <button class="day-name${dayName ? '' : ' empty-name'}" data-action="name-day">${dayName ? esc(dayName) : 'Name this day'}${icon('pencil')}</button></div>
       <span class="aside">${items.length} exercise${items.length === 1 ? '' : 's'}</span>
     </div>
-    ${items.length ? `<ul class="exercises">${items.map((i) => { const x = lib()[i.key]; return `<li class="ex">
-      <button class="ex-main" data-action="ex-history" data-key="${esc(i.key)}" data-id="${i.id}"><span class="ex-name">${esc(x.name)}</span><span class="ex-meta">${x.sets} × ${x.reps}${plateText(x) ? `, ${esc(plateText(x))}` : ''}</span></button>
+    ${items.length ? `<ul class="exercises">${items.map((i) => { const x = lib()[i.key], off = daySkips.includes(i.key); return `<li class="ex${off ? ' off' : ''}">
+      <button class="ex-main" data-action="ex-history" data-key="${esc(i.key)}" data-id="${i.id}"><span class="ex-name">${esc(x.name)}</span><span class="ex-meta">${off ? "Didn't do" : `${x.sets} × ${x.reps}${plateText(x) ? `, ${esc(plateText(x))}` : ''}`}</span></button>
       <span class="ex-w">${kgs(x.weight)}<small>kg</small></span>
+      ${canLog ? `<button class="skip-btn${off ? ' on' : ''}" data-action="skip-ex" data-key="${esc(i.key)}" data-date="${date}" aria-pressed="${off}" aria-label="${off ? `Undo: mark ${esc(x.name)} as done` : `Mark ${esc(x.name)} as not done`}">${off ? 'Undo' : "Didn't do"}</button>` : ''}
       <button class="inc-btn" data-action="increase" data-key="${esc(i.key)}" aria-label="Record an increase for ${esc(x.name)}">${icon('plus')}</button>
     </li>`; }).join('')}</ul>` : `<p class="empty pad">Nothing planned yet.</p>`}
     <form data-form="add-to-day" class="add-day pad">
@@ -621,8 +627,8 @@ function viewGym() {
       <button class="btn" type="submit">Add</button>
     </form>
     ${items.length && date <= C.isoDate() ? `<div class="ex-actions">${session
-      ? `<div class="session-state ${session.status === 'skipped' ? 'skipped' : ''}">${session.status === 'skipped' ? `${icon('x')}Didn't do it` : `${icon('check')}Workout done`}${isToday ? '' : `<small>${C.fmtDate(date)}</small>`}<button class="link" data-action="undo-session" data-date="${date}">Undo</button></div>`
-      : `<div class="session-btns"><button class="btn" data-action="workout-done" data-date="${date}">${icon('check')}${isToday ? 'Finish workout' : 'Did it'}</button><button class="btn ghost" data-action="workout-skip" data-date="${date}">${icon('x')}Didn't do it</button></div>`}</div>` : ''}
+      ? `<div class="session-state ${session.status === 'skipped' ? 'skipped' : ''}">${session.status === 'skipped' ? `${icon('x')}Didn't do it` : `${icon('check')}Workout done${daySkips.length ? `, ${doneCount} of ${items.length}` : ''}`}${isToday ? '' : `<small>${C.fmtDate(date)}</small>`}<button class="link" data-action="undo-session" data-date="${date}">Undo</button></div>`
+      : `<button class="btn wide" data-action="workout-done" data-date="${date}">${icon('check')}${isToday ? 'Finish workout' : 'Log as done'}${daySkips.length ? ` (${doneCount} of ${items.length})` : ''}</button>`}</div>` : ''}
   </section>
   <section class="card flush">
     <div class="card-head pad"><h2>Progress</h2><span class="aside">since baseline</span></div>
@@ -1161,6 +1167,12 @@ const actions = {
     state.gym.sessions.push({ date, day: DAYS[(C.parseISO(date).getDay() + 6) % 7], status: 'skipped' });
     await save(); rerender(); toast(`Marked ${C.fmtDay(date)} as not done`);
   },
+  'skip-ex': async (el) => {
+    const { key, date } = el.dataset, list = state.gym.skips[date] || [];
+    state.gym.skips[date] = list.includes(key) ? list.filter((k) => k !== key) : [...list, key];
+    if (!state.gym.skips[date].length) delete state.gym.skips[date];
+    await save(); rerender();
+  },
   'undo-session': async (el) => {
     state.gym.sessions = state.gym.sessions.filter((s) => s.date !== el.dataset.date);
     await save(); rerender();
@@ -1349,6 +1361,7 @@ async function importBackup(file) {
     if (data.gym) {
       for (const d of DAYS) if (!state.gym.days[d].length && data.gym.days && data.gym.days[d]) state.gym.days[d] = data.gym.days[d];
       for (const [k, h] of Object.entries(data.gym.history || {})) if (!state.gym.history[k]) state.gym.history[k] = h;
+      for (const [d, keys] of Object.entries(data.gym.skips || {})) state.gym.skips[d] = [...new Set([...(state.gym.skips[d] || []), ...keys])];
       const sd = new Set(state.gym.sessions.map((x) => x.date));
       state.gym.sessions.push(...(data.gym.sessions || []).filter((x) => !sd.has(x.date)));
     }

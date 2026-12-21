@@ -413,3 +413,11 @@ i.est { font-style: normal; font-size: 10.5px; font-weight: 800; color: var(--li
 .session-state.skipped { color: var(--danger); }
 .wd.skip { background: rgba(255, 107, 87, .14); color: var(--danger); }
 .wd.skip .ic { width: 16px; height: 16px; stroke-width: 3; }
+
+/* ---------- gym: per-exercise "didn't do" ---------- */
+.skip-btn { flex: none; border: 0; border-radius: 999px; background: rgba(255, 255, 255, .07); color: var(--muted); font: 700 12px var(--font); padding: 8px 10px; white-space: nowrap; transition: background .15s, color .15s; }
+.skip-btn.on { background: rgba(255, 107, 87, .14); color: var(--danger); }
+.ex.off .ex-name { color: var(--muted); text-decoration: line-through; }
+.ex.off .ex-meta { color: var(--danger); font-weight: 600; }
+.ex.off .ex-w { opacity: .4; }
+.ex .ex-w { min-width: 54px; }
