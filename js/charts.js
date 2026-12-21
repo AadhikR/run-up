@@ -55,13 +55,13 @@ export function weightChart(el, opts) {
     const x = ((evt.clientX - r.left) / r.width) * W;
     let best = pts[0];
     for (const p of pts) if (Math.abs(p.x - x) < Math.abs(best.x - x)) best = p;
-    cursor.setAttribute('x1', best.x); cursor.setAttribute('x2', best.x);
+    cursor.setAttribute('x1', best.x); cursor.setAttribute('x2', best.x); cursor.classList.add('on');
     readout.innerHTML = `<b>${best.kg} kg</b> on ${esc(fmtDate(best.date, true))}${best.avg ? `, 7-day avg ${round(best.avg, 1)}` : ''}`;
     readout.classList.add('on');
   };
   svg.addEventListener('pointermove', show);
   svg.addEventListener('pointerdown', show);
-  svg.addEventListener('pointerleave', () => { readout.classList.remove('on'); cursor.setAttribute('x1', -10); cursor.setAttribute('x2', -10); });
+  svg.addEventListener('pointerleave', () => { readout.classList.remove('on'); cursor.classList.remove('on'); });
 }
 
 // Weekly bars, e.g. km per week. bars: [{label, value, current}]
