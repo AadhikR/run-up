@@ -22,7 +22,7 @@ function defaultState() {
     profile: { name: 'Raj', dob: null, sex: 'male', height: null, activity: 1.375, goalType: 'gain', goalWeight: null, goalStart: null, weeklyRunKm: null },
     weights: [],
     runs: [],
-    gym: { days: Object.fromEntries(DAYS.map((d) => [d, []])), history: {}, sessions: [] },
+    gym: { days: Object.fromEntries(DAYS.map((d) => [d, []])), history: {}, sessions: [], library: {}, dayNames: {}, plates: [25, 20, 15, 10, 5, 2.5, 1.25], bar: 20 },
     strava: { clientId: '', clientSecret: '', access: null, refresh: null, expiresAt: 0, athlete: null, lastSync: 0, hidden: [] },
   };
 }
@@ -86,6 +86,7 @@ const ICONS = {
   check: '<path d="m5 12 4.5 4.5L19 7"/>',
   trend: '<path d="M3 17l6-6 4 4 8-8M15 7h6v6"/>',
   mountain: '<path d="M3 20 9.5 9l4 6 2.5-4L21 20z"/>',
+  pencil: '<path d="M4 20h4L19 9l-4-4L4 16z"/><path d="m14 6 4 4"/>',
 };
 const icon = (n) => `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true">${ICONS[n]}</svg>`;
 const AREA_ICON = { Weight: 'scale', Goal: 'target', Nutrition: 'food', Running: 'run', Gym: 'gym' };
@@ -224,9 +225,9 @@ function viewHome() {
   const days = DAYS.map((k, i) => { const date = C.addDays(ws, i); return { k, date, on: active.has(date), today: date === today }; });
   const activeCount = days.filter((x) => x.on).length;
 
-  const ringHtml = gp
+  const ringHtml = `<button class="ring-set" data-action="goal" aria-label="${gp ? 'Change goal weight' : 'Set a goal weight'}">${gp
     ? ring(gp.pct, `<b>${Math.round(gp.pct * 100)}%</b><span>to ${gp.goal} kg</span>`)
-    : `<button class="ring-set" data-action="open-settings" aria-label="Set a goal weight">${ring(0, `${icon('target')}<span>Set goal</span>`)}</button>`;
+    : ring(0, `${icon('target')}<span>Set goal</span>`)}</button>`;
 
   return `
   <header class="top">
@@ -239,7 +240,7 @@ function viewHome() {
       <div>
         <p class="hero-label">Body weight</p>
         <p class="hero-num">${kg ?? '–'}<small>kg</small></p>
-        ${t ? `<span class="chip">${icon('trend')}${C.signed(t.perWeek, 2)} kg/week</span>` : ''}
+        <div class="hero-chips">${t ? `<span class="chip">${icon('trend')}${C.signed(t.perWeek, 2)} kg/wk</span>` : ''}<button class="chip lime-chip" data-action="quick-weight">${icon('plus')}Log weight</button></div>
       </div>
       ${ringHtml}
     </div>
@@ -257,18 +258,6 @@ function viewHome() {
     <button class="tile" data-tab="gym">${icon('gym')}<span class="tile-lab">Gym</span><span class="tile-num">${gymThisWeek}</span><span class="tile-sub">sessions</span></button>
     <button class="tile" data-tab="weight">${icon('scale')}<span class="tile-lab">Weekly avg</span><span class="tile-num">${weekDelta()}</span><span class="tile-sub">vs last week</span></button>
   </div>
-
-  <section class="card">
-    <div class="card-head"><h2>Today's fuel</h2>${e ? `<span class="aside lime">${n0(e.protein[0])}–${n0(e.protein[1])} g protein</span>` : ''}</div>
-    ${e ? `
-      <p class="fuel"><b>${n0(e.target)}</b><span>kcal</span></p>
-      <div class="tiles" style="margin:0">
-        <div class="tile">${icon('flame')}<span class="tile-lab">Daily burn</span><span class="tile-num">${n0(e.base)}</span></div>
-        <div class="tile">${icon('bolt')}<span class="tile-lab">${p.goalType === 'lose' ? 'Deficit' : p.goalType === 'gain' ? 'Surplus' : 'Adjust'}</span><span class="tile-num">${e.adjust >= 0 ? '+' : '−'}${n0(Math.abs(e.adjust))}</span></div>
-        <div class="tile">${icon('run')}<span class="tile-lab">Runs</span><span class="tile-num">+${n0(e.runNet)}</span></div>
-      </div>`
-    : `<button class="prompt" data-action="open-settings" style="margin:0">${icon('target')}Add your height and birthday in Settings to see your calories</button>`}
-  </section>
 
   <section class="card">
     <div class="card-head"><h2>Insights</h2></div>
@@ -418,6 +407,28 @@ async function drawMap(r) {
   }
 }
 
+function quickWeightSheet() {
+  return `<h2 id="sheet-title">Log weight</h2>
+  <form data-form="weight" class="form">
+    <div class="two">
+      <label>Weight (kg)<input name="kg" inputmode="decimal" required placeholder="${latestKg() ?? '65.0'}" autocomplete="off"></label>
+      <label>Date<input type="date" name="date" required max="${C.isoDate()}" value="${C.isoDate()}"></label>
+    </div>
+    <button class="btn wide" type="submit">Save weight</button>
+  </form>`;
+}
+function goalSheet() {
+  const p = state.profile;
+  return `<h2 id="sheet-title">Goal weight</h2>
+  <form data-form="goal" class="form">
+    <div class="two">
+      <label>Goal (kg)<input name="goalWeight" inputmode="decimal" placeholder="72" value="${p.goalWeight ?? ''}"></label>
+      <label>Aim<select name="goalType">${[['gain', 'Gain (lean)'], ['maintain', 'Maintain'], ['lose', 'Lose fat']].map(([v, l]) => `<option value="${v}" ${p.goalType === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+    </div>
+    <button class="btn wide" type="submit">Save goal</button>
+  </form>`;
+}
+
 // ----- weight -----
 function viewWeight() {
   const w = weights(), p = state.profile;
@@ -541,76 +552,222 @@ function bindPastePreview() {
 }
 
 // ----- gym -----
+// gym.library[key] = { name, weight, sets, reps, bar, plates }: your exercises and their current weights.
+// gym.days[day] = [{ id, key }]: a weekly plan, so whatever is on Monday repeats every Monday.
+// gym.dayNames[day] = 'Push'. gym.plates = plate weights you own. gym.bar = default bar weight.
+const DEFAULT_PLATES = [25, 20, 15, 10, 5, 2.5, 1.25];
+const lib = () => state.gym.library;
+const libList = () => Object.entries(lib()).map(([key, x]) => ({ key, ...x })).sort((a, b) => a.name.localeCompare(b.name));
+const kgs = (n) => `${C.round(n, 2)}`;
+const plateText = (x) => (x.plates && x.plates.length ? `${x.bar ? `${kgs(x.bar)} bar + ` : ''}${x.plates.map(kgs).join(' + ')} a side` : '');
+const daysUsing = (key) => DAYS.filter((d) => state.gym.days[d].some((i) => i.key === key));
+
+// Brings older data (exercises stored directly on each day) into the exercise list.
+function migrateGym(g) {
+  g.library = g.library || {};
+  g.dayNames = g.dayNames || {};
+  g.plates = g.plates && g.plates.length ? g.plates : [...DEFAULT_PLATES];
+  if (g.bar == null) g.bar = 20;
+  for (const [k, h] of Object.entries(g.history || {})) {
+    const last = h.entries[h.entries.length - 1];
+    if (last && !g.library[k]) g.library[k] = { name: h.name, weight: last.weight, sets: last.sets, reps: last.reps };
+  }
+  for (const d of DAYS) {
+    g.days[d] = (g.days[d] || []).map((x) => {
+      if (x.key) return x;
+      const k = C.exKey(x.name);
+      if (!g.library[k]) g.library[k] = { name: x.name, weight: x.weight, sets: x.sets, reps: x.reps };
+      return { id: x.id || uid(), key: k };
+    });
+  }
+}
+
 function viewGym() {
-  const day = ui.gymDay, items = state.gym.days[day];
+  const day = ui.gymDay, items = state.gym.days[day].filter((i) => lib()[i.key]);
   const isToday = day === todayKey();
   const doneToday = state.gym.sessions.some((s) => s.date === C.isoDate());
   const lifts = liftSummaries();
-  const chips = DAYS.map((d) => `<button data-action="gym-day" data-day="${d}" aria-pressed="${d === day}" aria-label="${DAY_NAME[d]}" class="${state.gym.days[d].length ? 'has' : ''}${d === todayKey() ? ' is-today' : ''}">${DAY_NAME[d][0]}</button>`).join('');
-  return `${header('Gym', `<button class="btn" data-action="add-ex">${icon('plus')}Exercise</button>`)}
+  const dayName = state.gym.dayNames[day];
+  const all = libList();
+  const unused = all.filter((x) => !items.some((i) => i.key === x.key));
+  const chips = DAYS.map((d) => `<button data-action="gym-day" data-day="${d}" aria-pressed="${d === day}" aria-label="${DAY_NAME[d]}${state.gym.dayNames[d] ? `, ${esc(state.gym.dayNames[d])}` : ''}" class="${state.gym.days[d].length ? 'has' : ''}${d === todayKey() ? ' is-today' : ''}">${DAY_NAME[d][0]}</button>`).join('');
+  return `${header('Gym', `<button class="btn ghost" data-action="library">${icon('gym')}My exercises</button>`)}
   <div class="days" role="group" aria-label="Day">${chips}</div>
   <section class="card flush">
-    <div class="card-head pad"><h2>${DAY_NAME[day]}</h2><span class="aside${isToday ? ' lime' : ''}">${isToday ? 'Today' : `${items.length} exercise${items.length === 1 ? '' : 's'}`}</span></div>
-    ${items.length ? `<ul class="exercises">${items.map((x) => `<li class="ex">
-      <button class="ex-main" data-action="edit-ex" data-id="${x.id}"><span class="ex-name">${esc(x.name)}</span><span class="ex-meta">${x.sets} × ${x.reps}${x.weight ? '' : ', bodyweight'}</span></button>
-      <div class="stepper">
-        <button data-action="step" data-id="${x.id}" data-delta="-2.5" aria-label="Lower ${esc(x.name)} by 2.5 kg">−</button>
-        <span class="ex-w">${x.weight}<small>kg</small></span>
-        <button data-action="step" data-id="${x.id}" data-delta="2.5" aria-label="Raise ${esc(x.name)} by 2.5 kg">+</button>
-      </div></li>`).join('')}</ul>
-      ${isToday ? `<div class="ex-actions">${doneToday ? `<p class="done">${icon('check')}Workout done</p>` : `<button class="btn wide" data-action="workout-done">${icon('check')}Finish workout</button>`}</div>` : ''}`
-    : `<p class="empty pad">Rest day.</p>`}
+    <div class="card-head pad">
+      <div><h2>${DAY_NAME[day]}${isToday ? ' <span class="today-tag">Today</span>' : ''}</h2>
+        <button class="day-name${dayName ? '' : ' empty-name'}" data-action="name-day">${dayName ? esc(dayName) : 'Name this day'}${icon('pencil')}</button></div>
+      <span class="aside">${items.length} exercise${items.length === 1 ? '' : 's'}</span>
+    </div>
+    ${items.length ? `<ul class="exercises">${items.map((i) => { const x = lib()[i.key]; return `<li class="ex">
+      <button class="ex-main" data-action="ex-history" data-key="${esc(i.key)}" data-id="${i.id}"><span class="ex-name">${esc(x.name)}</span><span class="ex-meta">${x.sets} × ${x.reps}${plateText(x) ? `, ${esc(plateText(x))}` : ''}</span></button>
+      <span class="ex-w">${kgs(x.weight)}<small>kg</small></span>
+      <button class="inc-btn" data-action="increase" data-key="${esc(i.key)}" aria-label="Record an increase for ${esc(x.name)}">${icon('plus')}</button>
+    </li>`; }).join('')}</ul>` : `<p class="empty pad">Nothing planned yet.</p>`}
+    <form data-form="add-to-day" class="add-day pad">
+      <select name="key" aria-label="Add an exercise to ${DAY_NAME[day]}">
+        <option value="">${unused.length ? `Add to ${DAY_NAME[day]}…` : all.length ? 'All your exercises are on this day' : 'Create your first exercise…'}</option>
+        ${unused.map((x) => `<option value="${esc(x.key)}">${esc(x.name)}, ${kgs(x.weight)} kg</option>`).join('')}
+        <option value="__new">+ New exercise…</option>
+      </select>
+      <button class="btn" type="submit">Add</button>
+    </form>
+    ${isToday && items.length ? `<div class="ex-actions">${doneToday ? `<p class="done">${icon('check')}Workout done</p>` : `<button class="btn wide" data-action="workout-done">${icon('check')}Finish workout</button>`}</div>` : ''}
   </section>
   <section class="card flush">
     <div class="card-head pad"><h2>Progress</h2><span class="aside">since baseline</span></div>
     ${lifts.length ? `<ul class="lifts">${lifts.map((l) => `<li><button class="lift" data-action="ex-history" data-key="${esc(l.key)}">
-      <span class="lift-name">${esc(l.name)}<small>${l.base.weight} → ${l.cur.weight} kg</small></span>
+      <span class="lift-name">${esc(l.name)}<small>${kgs(l.base.weight)} → ${kgs(l.cur.weight)} kg</small></span>
       ${sparkline(l.entries.map((e) => e.weight))}
       <span class="lift-diff ${l.diff > 0 ? 'up' : l.diff < 0 ? 'down' : ''}">${C.signed(l.diff, 1)}<small>${l.base.weight ? `${l.diff >= 0 ? '+' : '−'}${Math.abs(Math.round(l.pct * 100))} %` : 'kg'}</small></span>
     </button></li>`).join('')}</ul>` : `<p class="empty pad">Add exercises to start tracking.</p>`}
   </section>`;
 }
-function exForm(x = {}) {
-  return `<h2 id="sheet-title">${x.id ? 'Edit exercise' : 'Add exercise'}</h2>
-  <form data-form="ex" class="form">
-    <input type="hidden" name="id" value="${esc(x.id || '')}">
-    <label>Exercise<input name="name" required list="ex-names" placeholder="Bench press" value="${esc(x.name || '')}" autocomplete="off"></label>
-    <datalist id="ex-names">${Object.values(state.gym.history).map((h) => `<option value="${esc(h.name)}">`).join('')}</datalist>
+
+// Plate picker, used when creating an exercise and when recording an increase.
+function platePicker(x = {}) {
+  const sel = x.plates || [];
+  return `<details class="plates-box"${sel.length ? ' open' : ''}><summary>${icon('gym')}Build the weight from plates</summary>
+    <div class="plate-top"><label>Bar <input name="bar" inputmode="decimal" value="${kgs(x.bar ?? state.gym.bar)}"> kg</label><button type="button" class="link" data-plate-clear>Clear plates</button></div>
+    <p class="fine">Tap a plate to add one to each side.</p>
+    <div class="plate-chips">${state.gym.plates.map((p) => `<button type="button" class="plate" data-plate="${p}">${kgs(p)}</button>`).join('')}</div>
+    <div class="plate-sel" data-plate-sel></div>
+    <input type="hidden" name="plates" value="${sel.join(',')}">
+  </details>`;
+}
+function bindPlates(form, onChange = () => {}) {
+  const box = form.querySelector('.plates-box');
+  if (!box) return;
+  const read = () => (form.plates.value ? form.plates.value.split(',').map(Number) : []);
+  const draw = () => {
+    const list = read(), bar = num(form.bar.value) || 0;
+    const total = bar + 2 * list.reduce((s, p) => s + p, 0);
+    box.querySelector('[data-plate-sel]').innerHTML = list.length
+      ? `${list.map((p, i) => `<button type="button" class="plate on" data-plate-rm="${i}" aria-label="Remove ${kgs(p)} kg plate">${kgs(p)} ×</button>`).join('')}<span class="plate-total">= ${kgs(total)} kg</span>`
+      : '';
+    return { list, total };
+  };
+  const apply = () => { const { list, total } = draw(); if (list.length) { form.weight.value = kgs(total); onChange(); } };
+  box.addEventListener('click', (e) => {
+    const add = e.target.closest('[data-plate]'), rm = e.target.closest('[data-plate-rm]'), clear = e.target.closest('[data-plate-clear]');
+    if (!add && !rm && !clear) return;
+    e.preventDefault();
+    const list = read();
+    if (add) list.push(Number(add.dataset.plate));
+    if (rm) list.splice(Number(rm.dataset.plateRm), 1);
+    form.plates.value = clear ? '' : list.join(',');
+    apply();
+  });
+  form.bar.addEventListener('input', apply);
+  // typing a weight by hand drops the plate breakdown if it no longer matches
+  form.weight.addEventListener('input', () => { const { list, total } = draw(); if (list.length && Math.abs(total - num(form.weight.value)) > 0.01) { form.plates.value = ''; draw(); } });
+  draw();
+}
+
+function exerciseForm(x = {}, addToDay = '') {
+  return `<h2 id="sheet-title">${x.key ? 'Edit exercise' : 'New exercise'}</h2>
+  <form data-form="exercise" class="form">
+    <input type="hidden" name="key" value="${esc(x.key || '')}">
+    <input type="hidden" name="addDay" value="${addToDay}">
+    <label>Exercise<input name="name" required placeholder="Bench press" value="${esc(x.name || '')}" autocomplete="off"></label>
     <div class="three">
-      <label>Weight (kg)<input name="weight" inputmode="decimal" required value="${x.weight ?? ''}" placeholder="40"></label>
+      <label>Weight (kg)<input name="weight" inputmode="decimal" required value="${x.weight != null ? kgs(x.weight) : ''}" placeholder="40"></label>
       <label>Sets<input name="sets" inputmode="numeric" required value="${x.sets ?? 3}"></label>
       <label>Reps<input name="reps" inputmode="numeric" required value="${x.reps ?? 10}"></label>
     </div>
-    <label>Day<select name="day">${DAYS.map((d) => `<option value="${d}" ${d === (x.day || ui.gymDay) ? 'selected' : ''}>${DAY_NAME[d]}</option>`).join('')}</select></label>
-    <button class="btn wide" type="submit">${x.id ? 'Save exercise' : 'Add exercise'}</button>
+    ${platePicker(x)}
+    <button class="btn wide" type="submit">${x.key ? 'Save exercise' : addToDay ? `Create and add to ${DAY_NAME[addToDay]}` : 'Create exercise'}</button>
   </form>
-  ${x.id ? `<div class="sheet-actions"><button class="btn danger" data-action="delete-ex" data-id="${esc(x.id)}">Remove from ${DAY_NAME[x.day]}</button></div>` : ''}`;
-}
-function exHistory(key) {
-  const h = state.gym.history[key];
-  const l = liftSummaries().find((s) => s.key === key);
-  return `<h2 id="sheet-title">${esc(h.name)}</h2>
-  <div class="stats4">
-    <div><b>${l.base.weight}</b><span>baseline</span></div>
-    <div><b>${l.cur.weight}</b><span>now</span></div>
-    <div><b>${C.signed(l.diff, 1)}</b><span>kg gained</span></div>
-    <div><b>${C.round(l.best1rm, 1)}</b><span>est. max</span></div>
-  </div>
-  <ul class="history">${[...h.entries].reverse().map((e, i, arr) => {
-    const prev = arr[i + 1];
-    const tag = !prev ? '<i class="base">baseline</i>' : e.weight > prev.weight ? `<i class="up">${C.signed(e.weight - prev.weight, 1)} kg</i>` : e.weight < prev.weight ? `<i class="down">${C.signed(e.weight - prev.weight, 1)} kg</i>` : '<i>sets/reps</i>';
-    return `<li><span>${C.fmtDay(e.date)} ${C.parseISO(e.date).getFullYear()}</span><b>${e.weight} kg, ${e.sets} × ${e.reps}</b>${tag}</li>`;
-  }).join('')}</ul>`;
+  ${x.key ? `<div class="sheet-actions"><button class="btn danger" data-action="delete-exercise" data-key="${esc(x.key)}">Delete exercise</button></div>` : ''}`;
 }
 
-function findEx(id) {
-  for (const d of DAYS) { const x = state.gym.days[d].find((e) => e.id === id); if (x) return { ...x, day: d }; }
-  return null;
+function increaseSheet(key) {
+  const x = lib()[key];
+  return `<h2 id="sheet-title">${esc(x.name)}</h2>
+  <p class="muted">Now ${kgs(x.weight)} kg, ${x.sets} × ${x.reps}</p>
+  <form data-form="increase" class="form">
+    <input type="hidden" name="key" value="${esc(key)}">
+    <label>New weight (kg)<input name="weight" inputmode="decimal" required value="${kgs(x.weight)}"></label>
+    <div class="quick">${[1.25, 2.5, 5].map((d) => `<button type="button" class="plate" data-inc="${d}">+${kgs(d)}</button>`).join('')}</div>
+    <div class="two">
+      <label>Sets<input name="sets" inputmode="numeric" required value="${x.sets}"></label>
+      <label>Reps<input name="reps" inputmode="numeric" required value="${x.reps}"></label>
+    </div>
+    ${platePicker(x)}
+    <p class="preview" id="inc-preview"></p>
+    <button class="btn wide" type="submit">Record new weight</button>
+  </form>`;
+}
+function bindIncrease() {
+  const f = $('form[data-form="increase"]'), x = lib()[f.key.value];
+  const preview = () => {
+    const w = num(f.weight.value), d = w - x.weight;
+    $('#inc-preview').innerHTML = !(w >= 0) ? 'Enter the new weight.' : d === 0 ? `Same as now (${kgs(x.weight)} kg).`
+      : `<b>${d > 0 ? '+' : '−'}${kgs(Math.abs(d))} kg</b> from ${kgs(x.weight)} kg${x.weight ? ` (${d > 0 ? '+' : '−'}${Math.abs(Math.round((d / x.weight) * 100))} %)` : ''}`;
+  };
+  f.querySelectorAll('[data-inc]').forEach((b) => b.addEventListener('click', (e) => {
+    e.preventDefault(); f.weight.value = kgs(x.weight + Number(b.dataset.inc)); f.plates.value = ''; bindPlatesRedraw(f); preview();
+  }));
+  f.weight.addEventListener('input', preview);
+  bindPlates(f, preview);
+  preview();
+}
+function bindPlatesRedraw(f) { const sel = f.querySelector('[data-plate-sel]'); if (sel && !f.plates.value) sel.innerHTML = ''; }
+
+function librarySheet() {
+  const all = libList();
+  return `<h2 id="sheet-title">My exercises</h2>
+  <button class="btn wide" data-action="new-exercise">${icon('plus')}New exercise</button>
+  ${all.length ? `<ul class="lib-list">${all.map((x) => { const used = daysUsing(x.key); return `<li><button class="lib-row" data-action="edit-exercise" data-key="${esc(x.key)}">
+    <span>${esc(x.name)}<small>${x.sets} × ${x.reps}${used.length ? `, ${used.map((d) => DAY_NAME[d].slice(0, 3)).join(' ')}` : ', not on any day'}</small></span><b>${kgs(x.weight)} kg</b></button></li>`; }).join('')}</ul>`
+    : `<p class="empty">No exercises yet.</p>`}
+  <h3>Your plates</h3>
+  <p class="fine">Tap a plate to remove it.</p>
+  <div class="plate-chips">${state.gym.plates.map((p) => `<button type="button" class="plate" data-action="remove-plate" data-p="${p}" aria-label="Remove ${kgs(p)} kg plate">${kgs(p)} ×</button>`).join('')}</div>
+  <form data-form="add-plate" class="add-day"><input name="p" inputmode="decimal" placeholder="Add a plate, e.g. 7.5" aria-label="Plate weight in kg"><button class="btn" type="submit">Add</button></form>
+  <form data-form="bar" class="add-day"><label class="inline">Default bar<input name="bar" inputmode="decimal" value="${kgs(state.gym.bar)}"> kg</label><button class="btn ghost" type="submit">Save</button></form>`;
+}
+
+function dayNameSheet(day) {
+  return `<h2 id="sheet-title">Name ${DAY_NAME[day]}</h2>
+  <form data-form="day-name" class="form">
+    <input type="hidden" name="day" value="${day}">
+    <label>What are you training?<input name="name" maxlength="30" placeholder="Push, Legs, Back & biceps…" value="${esc(state.gym.dayNames[day] || '')}" autocomplete="off"></label>
+    <div class="quick">${['Push', 'Pull', 'Legs', 'Upper', 'Lower', 'Full body', 'Rest'].map((n) => `<button type="button" class="plate" data-name="${n}">${n}</button>`).join('')}</div>
+    <button class="btn wide" type="submit">Save</button>
+  </form>`;
+}
+function bindDayName() {
+  const f = $('form[data-form="day-name"]');
+  f.querySelectorAll('[data-name]').forEach((b) => b.addEventListener('click', (e) => { e.preventDefault(); f.name.value = b.dataset.name; }));
+}
+
+function exHistory(key, dayItemId) {
+  const x = lib()[key], h = state.gym.history[key];
+  const l = liftSummaries().find((s) => s.key === key);
+  const day = dayItemId ? DAYS.find((d) => state.gym.days[d].some((i) => i.id === dayItemId)) : null;
+  return `<h2 id="sheet-title">${esc((x || h).name)}</h2>
+  ${l ? `<div class="stats4">
+    <div><b>${kgs(l.base.weight)}</b><span>baseline</span></div>
+    <div><b>${kgs(l.cur.weight)}</b><span>now</span></div>
+    <div><b>${C.signed(l.diff, 1)}</b><span>kg gained</span></div>
+    <div><b>${C.round(l.best1rm, 1)}</b><span>est. max</span></div>
+  </div>` : ''}
+  <div class="sheet-actions">
+    ${x ? `<button class="btn" data-action="increase" data-key="${esc(key)}">${icon('plus')}New weight</button><button class="btn ghost" data-action="edit-exercise" data-key="${esc(key)}">Edit</button>` : ''}
+    ${day ? `<button class="btn danger" data-action="remove-from-day" data-id="${dayItemId}">Remove from ${DAY_NAME[day]}</button>` : ''}
+  </div>
+  ${h ? `<h3>History</h3><ul class="history">${[...h.entries].reverse().map((e, i, arr) => {
+    const prev = arr[i + 1];
+    const tag = !prev ? '<i class="base">baseline</i>' : e.weight > prev.weight ? `<i class="up">${C.signed(e.weight - prev.weight, 1)} kg</i>` : e.weight < prev.weight ? `<i class="down">${C.signed(e.weight - prev.weight, 1)} kg</i>` : '<i>sets/reps</i>';
+    return `<li><span>${C.fmtDay(e.date)} ${C.parseISO(e.date).getFullYear()}</span><b>${kgs(e.weight)} kg, ${e.sets} × ${e.reps}</b>${tag}</li>`;
+  }).join('')}</ul>` : ''}`;
 }
 // Records a change in an exercise's history. The very first entry is the baseline.
 function recordLift(name, weight, sets, reps, { correction = false } = {}) {
   const k = C.exKey(name), today = C.isoDate();
   const h = state.gym.history[k] || (state.gym.history[k] = { name: name.trim(), entries: [] });
+  h.name = name.trim();
   const e = h.entries, last = e[e.length - 1];
   if (!last) { e.push({ date: today, weight, sets, reps }); return 'baseline'; }
   if (last.weight === weight && last.sets === sets && last.reps === reps) return null;
@@ -620,11 +777,6 @@ function recordLift(name, weight, sets, reps, { correction = false } = {}) {
   if (last.date === today && e.length > 1) Object.assign(last, { weight, sets, reps }); // same-day changes replace, never the baseline
   else e.push({ date: today, weight, sets, reps });
   return weight > prevW ? 'up' : weight < prevW ? 'down' : 'same';
-}
-function syncExerciseWeights(name, weight, sets, reps, exceptId) {
-  // keep the same exercise on other days in step with the latest weight
-  const k = C.exKey(name);
-  for (const d of DAYS) for (const x of state.gym.days[d]) if (x.id !== exceptId && C.exKey(x.name) === k) x.weight = weight;
 }
 
 // ----- import from Strava files -----
@@ -853,30 +1005,35 @@ const actions = {
     await save(); closeSheet(); rerender(); toast('Weigh-in deleted');
   },
   'gym-day': (el) => { ui.gymDay = el.dataset.day; rerender(); },
-  'add-ex': () => openSheet(exForm()),
-  'edit-ex': (el) => openSheet(exForm(findEx(el.dataset.id))),
-  'delete-ex': async (el) => {
-    const x = findEx(el.dataset.id);
-    if (!confirm(`Remove ${x.name} from ${DAY_NAME[x.day]}? Its progress history is kept.`)) return;
-    state.gym.days[x.day] = state.gym.days[x.day].filter((e) => e.id !== x.id);
-    await save(); closeSheet(); rerender();
+  library: () => openSheet(librarySheet()),
+  'new-exercise': () => openSheet(exerciseForm(), () => bindPlates($('form[data-form="exercise"]'))),
+  'edit-exercise': (el) => openSheet(exerciseForm({ key: el.dataset.key, ...lib()[el.dataset.key] }), () => bindPlates($('form[data-form="exercise"]'))),
+  'delete-exercise': async (el) => {
+    const k = el.dataset.key, x = lib()[k];
+    if (!confirm(`Delete ${x.name}? It's removed from every day; its progress history is kept.`)) return;
+    delete lib()[k];
+    for (const d of DAYS) state.gym.days[d] = state.gym.days[d].filter((i) => i.key !== k);
+    await save(); closeSheet(); rerender(); toast(`${x.name} deleted`);
   },
-  step: async (el) => {
-    const x = findEx(el.dataset.id);
-    const ref = state.gym.days[x.day].find((e) => e.id === x.id);
-    const w = Math.max(0, C.round(ref.weight + Number(el.dataset.delta), 2));
-    if (w === ref.weight) return;
-    ref.weight = w;
-    syncExerciseWeights(ref.name, w, ref.sets, ref.reps, ref.id);
-    const res = recordLift(ref.name, w, ref.sets, ref.reps);
-    await save(); rerender();
-    if (res === 'up') toast(`${ref.name}: ${w} kg recorded as progress`);
+  increase: (el) => openSheet(increaseSheet(el.dataset.key), bindIncrease),
+  'remove-from-day': async (el) => {
+    const d = DAYS.find((x) => state.gym.days[x].some((i) => i.id === el.dataset.id));
+    const item = state.gym.days[d].find((i) => i.id === el.dataset.id);
+    state.gym.days[d] = state.gym.days[d].filter((i) => i.id !== el.dataset.id);
+    await save(); closeSheet(); rerender(); toast(`${lib()[item.key].name} removed from ${DAY_NAME[d]}`);
   },
+  'name-day': () => openSheet(dayNameSheet(ui.gymDay), bindDayName),
+  'remove-plate': async (el) => {
+    state.gym.plates = state.gym.plates.filter((p) => p !== Number(el.dataset.p));
+    await save(); openSheet(librarySheet());
+  },
+  'quick-weight': () => openSheet(quickWeightSheet()),
+  goal: () => openSheet(goalSheet()),
   'workout-done': async () => {
     state.gym.sessions.push({ date: C.isoDate(), day: todayKey() });
     await save(); rerender(); toast('Workout logged');
   },
-  'ex-history': (el) => openSheet(exHistory(el.dataset.key)),
+  'ex-history': (el) => openSheet(exHistory(el.dataset.key, el.dataset.id)),
   export: async () => {
     const copy = JSON.parse(JSON.stringify(state));
     Object.assign(copy.strava, { access: null, refresh: null, clientSecret: '' });
@@ -911,7 +1068,7 @@ const forms = {
     if (!(kg > 25 && kg < 250)) return toast('Enter your weight in kg, like 68.4');
     const existing = state.weights.find((w) => w.date === f.date.value);
     if (existing) existing.kg = kg; else state.weights.push({ date: f.date.value, kg });
-    await save(); rerender();
+    await save(); closeSheet(); rerender();
     toast(existing ? `Updated ${C.fmtDate(f.date.value)} to ${kg} kg` : `Saved ${kg} kg`);
   },
   'paste-weights': async (f) => {
@@ -932,27 +1089,68 @@ const forms = {
     state.weights.push({ date: f.date.value, kg });
     await save(); closeSheet(); rerender(); toast('Weigh-in saved');
   },
-  ex: async (f) => {
-    const name = f.name.value.trim(), weight = num(f.weight.value), sets = parseInt(f.sets.value, 10), reps = parseInt(f.reps.value, 10), day = f.day.value;
+  exercise: async (f) => {
+    const name = f.name.value.trim(), weight = num(f.weight.value), sets = parseInt(f.sets.value, 10), reps = parseInt(f.reps.value, 10);
     if (!name) return toast('Give the exercise a name');
     if (!(weight >= 0)) return toast('Enter the weight in kg (0 for bodyweight)');
     if (!(sets > 0 && reps > 0)) return toast('Enter sets and reps as whole numbers');
-    let res;
-    if (f.id.value) {
-      const old = findEx(f.id.value);
-      state.gym.days[old.day] = state.gym.days[old.day].filter((e) => e.id !== old.id);
-      // renaming moves the history if the new name has none yet
-      const ok = C.exKey(old.name), nk = C.exKey(name);
-      if (ok !== nk && state.gym.history[ok] && !state.gym.history[nk] && !DAYS.some((d) => state.gym.days[d].some((e) => C.exKey(e.name) === ok))) {
-        state.gym.history[nk] = { ...state.gym.history[ok], name }; delete state.gym.history[ok];
-      }
-      state.gym.days[day].push({ id: old.id, name, weight, sets, reps });
-    } else state.gym.days[day].push({ id: uid(), name, weight, sets, reps });
-    res = recordLift(name, weight, sets, reps, { correction: !!f.id.value });
-    syncExerciseWeights(name, weight, sets, reps, f.id.value);
-    ui.gymDay = day;
+    const oldKey = f.key.value, key = C.exKey(name);
+    if (key !== oldKey && lib()[key]) return toast(`You already have “${lib()[key].name}”.`);
+    const plates = f.plates.value ? f.plates.value.split(',').map(Number) : [];
+    const entry = { name, weight, sets, reps, bar: plates.length ? num(f.bar.value) || 0 : null, plates };
+    if (oldKey && oldKey !== key) { // renamed: move days and history over
+      delete lib()[oldKey];
+      for (const d of DAYS) state.gym.days[d].forEach((i) => { if (i.key === oldKey) i.key = key; });
+      if (state.gym.history[oldKey] && !state.gym.history[key]) { state.gym.history[key] = { ...state.gym.history[oldKey], name }; delete state.gym.history[oldKey]; }
+    }
+    lib()[key] = entry;
+    const res = recordLift(name, weight, sets, reps, { correction: !!oldKey });
+    if (f.addDay.value) { state.gym.days[f.addDay.value].push({ id: uid(), key }); ui.gymDay = f.addDay.value; }
     await save(); closeSheet(); rerender();
-    toast(res === 'baseline' ? `${name}: baseline set at ${weight} kg` : res === 'up' ? `${name}: ${weight} kg recorded as progress` : 'Exercise saved');
+    toast(res === 'baseline' && !oldKey ? `${name}: baseline set at ${kgs(weight)} kg` : res === 'up' ? `${name}: ${kgs(weight)} kg recorded` : 'Exercise saved');
+  },
+  increase: async (f) => {
+    const x = lib()[f.key.value], weight = num(f.weight.value), sets = parseInt(f.sets.value, 10), reps = parseInt(f.reps.value, 10);
+    if (!(weight >= 0)) return toast('Enter the new weight in kg');
+    if (!(sets > 0 && reps > 0)) return toast('Enter sets and reps as whole numbers');
+    const plates = f.plates.value ? f.plates.value.split(',').map(Number) : [];
+    const before = x.weight;
+    const res = recordLift(x.name, weight, sets, reps);
+    if (!res) return toast('That’s the same as now.');
+    Object.assign(x, { weight, sets, reps, plates, bar: plates.length ? num(f.bar.value) || 0 : null });
+    await save(); closeSheet(); rerender();
+    const d = weight - before;
+    toast(d ? `${x.name}: ${kgs(weight)} kg (${d > 0 ? '+' : '−'}${kgs(Math.abs(d))}) recorded` : `${x.name}: ${sets} × ${reps} recorded`);
+  },
+  'add-to-day': async (f) => {
+    const key = f.key.value;
+    if (key === '__new') return openSheet(exerciseForm({}, ui.gymDay), () => bindPlates($('form[data-form="exercise"]')));
+    if (!key) return toast(libList().length ? 'Pick an exercise from the list' : 'Create an exercise first');
+    state.gym.days[ui.gymDay].push({ id: uid(), key });
+    await save(); rerender(); toast(`${lib()[key].name} added to ${DAY_NAME[ui.gymDay]}s`);
+  },
+  'day-name': async (f) => {
+    const n = f.name.value.trim();
+    if (n) state.gym.dayNames[f.day.value] = n; else delete state.gym.dayNames[f.day.value];
+    await save(); closeSheet(); rerender();
+  },
+  'add-plate': async (f) => {
+    const p = num(f.p.value);
+    if (!(p > 0 && p <= 100)) return toast('Enter a plate weight in kg, like 7.5');
+    if (!state.gym.plates.includes(p)) state.gym.plates = [...state.gym.plates, p].sort((a, b) => b - a);
+    await save(); openSheet(librarySheet());
+  },
+  bar: async (f) => {
+    const b = num(f.bar.value);
+    if (!(b >= 0 && b <= 50)) return toast('Enter the bar weight in kg, like 20');
+    state.gym.bar = b; await save(); toast(`Default bar set to ${kgs(b)} kg`);
+  },
+  goal: async (f) => {
+    const p = state.profile, gw = num(f.goalWeight.value);
+    const newGoal = gw > 25 && gw < 250 ? gw : null;
+    if (newGoal !== p.goalWeight) p.goalStart = newGoal && latestKg() ? { date: C.isoDate(), kg: latestKg() } : null;
+    p.goalWeight = newGoal; p.goalType = f.goalType.value;
+    await save(); closeSheet(); rerender(); toast(newGoal ? `Goal set to ${newGoal} kg` : 'Goal cleared');
   },
   settings: async (f) => {
     const p = state.profile;
@@ -1001,6 +1199,7 @@ async function importBackup(file) {
       const sd = new Set(state.gym.sessions.map((x) => x.date));
       state.gym.sessions.push(...(data.gym.sessions || []).filter((x) => !sd.has(x.date)));
     }
+    migrateGym(state.gym);
     if (data.strava && data.strava.hidden) state.strava.hidden = [...new Set([...(state.strava.hidden || []), ...data.strava.hidden])];
     await save(); closeSheet(); render();
     toast(`Restored ${newW.length} weigh-in${newW.length === 1 ? '' : 's'} and ${newR.length} run${newR.length === 1 ? '' : 's'}`, 4000);
@@ -1019,6 +1218,7 @@ document.addEventListener('click', (e) => {
 document.addEventListener('change', (e) => {
   if (e.target.matches('input[data-action="import"]') && e.target.files[0]) importBackup(e.target.files[0]);
   if (e.target.matches('input[data-action="import-runs"]') && e.target.files.length) importRuns([...e.target.files]);
+  if (e.target.matches('form[data-form="add-to-day"] select') && e.target.value === '__new') { e.target.value = ''; openSheet(exerciseForm({}, ui.gymDay), () => bindPlates($('form[data-form="exercise"]'))); }
 });
 document.addEventListener('submit', (e) => {
   const f = e.target.closest('form[data-form]');
@@ -1055,7 +1255,9 @@ async function init() {
   const d = defaultState();
   state.profile = { ...d.profile, ...state.profile };
   state.strava = { ...d.strava, ...state.strava };
-  state.gym = { ...d.gym, ...state.gym, days: { ...d.gym.days, ...state.gym.days } };
+  state.gym = { ...state.gym, days: { ...d.gym.days, ...state.gym.days }, history: state.gym.history || {}, sessions: state.gym.sessions || [] };
+  migrateGym(state.gym);
+  save();
   persist();
   fixTopInset();
   window.addEventListener('resize', fixTopInset);
