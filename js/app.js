@@ -437,29 +437,42 @@ function weightEdit(date) {
   <div class="sheet-actions"><button class="btn danger" data-action="delete-weight" data-date="${date}">Delete weigh-in</button></div>`;
 }
 
-// Reads pasted lines such as "1  9 March Monday  60", "2026-03-09 60.2" or "9/3/2026 60".
+// Reads pasted weigh-ins in almost any layout: "1  9 March Monday  60" on one line, or a
+// table copied from Notes/Numbers where each cell lands on its own line, or "2026-03-09,60.2".
+// Each date takes the first weight (25–250) that follows it, before the next date.
 const MONTH_KEYS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
 function parseWeighins(text) {
   const today = C.isoDate(), yNow = +today.slice(0, 4), out = new Map();
   const mon = 'jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec';
-  const patterns = [
-    [new RegExp(`\\b(\\d{4})-(\\d{1,2})-(\\d{1,2})\\b`), (m) => [+m[1], +m[2] - 1, +m[3]]],
-    [new RegExp(`\\b(\\d{1,2})(?:st|nd|rd|th)?\\s+(${mon})[a-z]*\\.?(?:,?\\s+(\\d{4}))?`, 'i'), (m) => [m[3] ? +m[3] : null, MONTH_KEYS.indexOf(m[2].toLowerCase()), +m[1]]],
-    [new RegExp(`\\b(${mon})[a-z]*\\.?\\s+(\\d{1,2})(?:st|nd|rd|th)?(?:,?\\s+(\\d{4}))?`, 'i'), (m) => [m[3] ? +m[3] : null, MONTH_KEYS.indexOf(m[1].toLowerCase()), +m[2]]],
-    [/\b(\d{1,2})\/(\d{1,2})(?:\/(\d{2,4}))?\b/, (m) => [m[3] ? (+m[3] < 100 ? 2000 + +m[3] : +m[3]) : null, +m[2] - 1, +m[1]]],
-  ];
-  for (const line of text.split(/\r?\n/)) {
-    let hit = null, ymd = null;
-    for (const [re, fn] of patterns) { const m = line.match(re); if (m) { hit = m; ymd = fn(m); break; } }
-    if (!hit) continue;
-    let [y, mo, d] = ymd;
-    const nums = (line.replace(hit[0], ' ').match(/\d+(?:[.,]\d+)?/g) || []).map((n) => parseFloat(n.replace(',', '.'))).filter((n) => n >= 25 && n <= 250);
-    if (!nums.length || mo < 0) continue;
-    const iso = (yy) => `${yy}-${String(mo + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
-    if (y == null) { y = yNow; if (iso(y) > today) y--; } // no year given: the most recent such date
-    if (new Date(y, mo, d).getDate() !== d) continue;
-    out.set(iso(y), { date: iso(y), kg: nums[nums.length - 1] });
+  const re = new RegExp([
+    `\\b(\\d{4})-(\\d{1,2})-(\\d{1,2})\\b`,
+    `\\b(\\d{1,2})(?:st|nd|rd|th)?[ \\t]+(${mon})[a-z]*\\.?(?:,?[ \\t]+(\\d{4})\\b)?`,
+    `\\b(${mon})[a-z]*\\.?[ \\t]+(\\d{1,2})(?:st|nd|rd|th)?\\b(?:,?[ \\t]+(\\d{4})\\b)?`,
+    `\\b(\\d{1,2})\\/(\\d{1,2})(?:\\/(\\d{2,4}))?\\b`,
+  ].map((x) => `(?:${x})`).join('|'), 'gi');
+  const dates = [];
+  for (const m of text.matchAll(re)) {
+    let y = null, mo, d;
+    if (m[1]) { y = +m[1]; mo = +m[2] - 1; d = +m[3]; }
+    else if (m[4]) { d = +m[4]; mo = MONTH_KEYS.indexOf(m[5].slice(0, 3).toLowerCase()); y = m[6] ? +m[6] : null; }
+    else if (m[7]) { mo = MONTH_KEYS.indexOf(m[7].slice(0, 3).toLowerCase()); d = +m[8]; y = m[9] ? +m[9] : null; }
+    else { d = +m[10]; mo = +m[11] - 1; y = m[12] ? (+m[12] < 100 ? 2000 + +m[12] : +m[12]) : null; }
+    dates.push({ start: m.index, end: m.index + m[0].length, y, mo, d });
   }
+  const weightsIn = (chunk) => (chunk.match(/\d+(?:[.,]\d+)?/g) || []).map((n) => parseFloat(n.replace(',', '.'))).filter((n) => n >= 25 && n <= 250);
+  dates.forEach((x, i) => {
+    const after = weightsIn(text.slice(x.end, i + 1 < dates.length ? dates[i + 1].start : text.length));
+    // fall back to a weight written before the date on the same line ("60.2 on 9 March")
+    const lineStart = text.lastIndexOf('\n', x.start) + 1;
+    const before = weightsIn(text.slice(Math.max(lineStart, i ? dates[i - 1].end : 0), x.start));
+    const kg = after.length ? after[0] : before[before.length - 1];
+    if (kg == null || x.mo < 0) return;
+    const iso = (yy) => `${yy}-${String(x.mo + 1).padStart(2, '0')}-${String(x.d).padStart(2, '0')}`;
+    let y = x.y;
+    if (y == null) { y = yNow; if (iso(y) > today) y--; } // no year given: the most recent such date
+    if (new Date(y, x.mo, x.d).getDate() !== x.d || x.mo > 11) return;
+    out.set(iso(y), { date: iso(y), kg });
+  });
   return [...out.values()].sort((a, b) => (a.date < b.date ? -1 : 1));
 }
 function pasteSheet() {
