@@ -122,12 +122,13 @@ export function dailySeries(ws) {
   }
   return out;
 }
-// Average weekly change since the first weigh-in: a straight-line fit through every day.
-export function weightTrend(ws) {
-  const days = dailySeries(ws);
-  if (days.length < 8) return null;
-  const { slope } = linreg(days.map((d, i) => ({ x: i, y: d.kg })));
-  return { perWeek: slope * 7, from: ws[0].date, n: ws.length };
+// Weight trend over the last `days` days (filled daily series), ending at the latest weigh-in.
+export function weightTrend(ws, days = 28) {
+  const all = dailySeries(ws);
+  if (all.length < 8) return null;
+  const win = all.slice(-(days + 1));
+  const { slope } = linreg(win.map((d, i) => ({ x: i, y: d.kg })));
+  return { perWeek: slope * 7, change: win[win.length - 1].kg - win[0].kg, from: win[0].date, days: win.length - 1 };
 }
 export function movingAvg(days, len = 7) {
   // expects one entry per day (see dailySeries)
@@ -204,3 +205,36 @@ export function loadRatio(runs, today = isoDate()) {
 // Epley estimated one-rep max.
 export const epley = (w, reps) => (reps <= 1 ? w : w * (1 + reps / 30));
 export const exKey = (name) => name.trim().toLowerCase().replace(/\s+/g, ' ');
+
+// ---------- running percentiles ----------
+// Running Level male standards (runninglevel.com, model of 26 Oct 2026): finish times in seconds
+// that are faster than 5 / 20 / 50 / 80 / 95 % of runners, by age.
+const LEVEL_PCTS = [5, 20, 50, 80, 95];
+const T = (s) => s.split(':').reduce((a, x) => a * 60 + +x, 0);
+const STANDARDS = {
+  5000: { 15: ['32:21', '27:46', '23:57', '20:53', '18:29'], 20: ['30:38', '26:18', '22:41', '19:46', '17:30'], 25: ['30:38', '26:18', '22:41', '19:46', '17:30'], 30: ['30:50', '26:28', '22:50', '19:54', '17:37'] },
+  10000: { 15: ['1:09:27', '59:50', '51:35', '44:47', '39:23'], 20: ['1:05:16', '56:14', '48:28', '42:05', '37:00'], 25: ['1:05:16', '56:14', '48:28', '42:05', '37:00'], 30: ['1:05:24', '56:21', '48:34', '42:10', '37:05'] },
+  21097.5: { 15: ['2:38:21', '2:15:21', '1:56:43', '1:42:03', '1:30:43'], 20: ['2:23:33', '2:02:41', '1:45:48', '1:32:30', '1:22:14'], 25: ['2:23:33', '2:02:41', '1:45:48', '1:32:30', '1:22:14'], 30: ['2:23:35', '2:02:44', '1:45:50', '1:32:32', '1:22:16'] },
+};
+function standardsFor(dist, age) {
+  const rows = STANDARDS[dist];
+  const ages = Object.keys(rows).map(Number);
+  const a = Math.max(ages[0], Math.min(ages[ages.length - 1], age));
+  const lo = ages.filter((x) => x <= a).pop(), hi = ages.find((x) => x >= a);
+  const f = hi === lo ? 0 : (a - lo) / (hi - lo);
+  return rows[lo].map((t, i) => T(t) + (T(rows[hi][i]) - T(t)) * f);
+}
+// Share of runners (same age, male) this time is faster than, 1–99.
+export function runPercentile(dist, seconds, age) {
+  if (!STANDARDS[dist]) return null;
+  const t = standardsFor(dist, age); // slowest (5 %) to fastest (95 %)
+  if (seconds >= t[0]) return Math.max(1, Math.round(5 * (t[0] / seconds) ** 6));
+  if (seconds <= t[4]) return Math.min(99, Math.round(95 + 4 * Math.min(1, (t[4] - seconds) / (t[4] * 0.12))));
+  for (let i = 0; i < 4; i++) {
+    if (seconds <= t[i] && seconds >= t[i + 1]) return Math.round(LEVEL_PCTS[i] + ((LEVEL_PCTS[i + 1] - LEVEL_PCTS[i]) * (t[i] - seconds)) / (t[i] - t[i + 1]));
+  }
+  return null;
+}
+export function levelName(pct) {
+  return pct >= 95 ? 'Elite' : pct >= 80 ? 'Advanced' : pct >= 50 ? 'Intermediate' : pct >= 20 ? 'Novice' : pct >= 5 ? 'Beginner' : 'Starting out';
+}

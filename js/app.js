@@ -136,8 +136,8 @@ function insights() {
     if (lr && lr.ratio > 1.4) out.push({ area: 'Running', text: `Big jump in the last 7 days (${C.round(lr.acute)} km). Take a few easier days.` });
     const wk = C.weeklyKm(runs, 2);
     if (wk[0].km > 0) out.push({ area: 'Running', text: `Keep next week under ${C.round(wk[0].km * 1.1)} km.` });
-    const pred = racePredictions();
-    if (pred) out.push({ area: 'Running', text: `You're in shape for a ${C.fmtDuration(pred.p5)} 5K.` });
+    const five = raceTimes()[0];
+    if (five) out.push({ area: 'Running', text: `5K: ${C.fmtDuration(five.time)}${five.estimated ? ' (estimated)' : ''}${five.pct != null ? `, faster than ${five.pct}% of runners your age` : ''}.` });
   }
   const lifts = liftSummaries();
   if (!lifts.length) out.push({ area: 'Gym', text: 'Write your routine on the Gym tab.' });
@@ -157,6 +157,53 @@ function racePredictions() {
   for (const r of recent) { const v = C.vdot(r.distance, r.movingTime); if (v && v > bestV) { bestV = v; best = r; } }
   if (!best) return null;
   return { from: best, vdot: bestV, p5: C.riegel(best.movingTime, best.distance, 5000), p10: C.riegel(best.movingTime, best.distance, 10000), phm: C.riegel(best.movingTime, best.distance, 21097.5) };
+}
+
+// Your best actual effort at a distance (a run of that length, up to 15 % longer, in the last
+// 90 days, timed at its average pace); falls back to an estimate from your best recent run.
+function bestEffort(dist) {
+  const today = C.isoDate();
+  let best = null;
+  for (const r of state.runs) {
+    if (r.distance < dist * 0.99 || r.distance > dist * 1.15 || C.daysBetween(r.date, today) > 90) continue;
+    const t = (r.movingTime * dist) / r.distance;
+    if (!best || t < best.time) best = { time: t, run: r };
+  }
+  return best;
+}
+function raceTimes() {
+  const pred = racePredictions(), a = age(), male = state.profile.sex !== 'female';
+  return [[5000, '5K', 'p5'], [10000, '10K', 'p10'], [21097.5, 'Half marathon', 'phm']].map(([d, label, k]) => {
+    const real = bestEffort(d);
+    const time = real ? real.time : pred ? pred[k] : null;
+    if (time == null) return null;
+    return { d, label, time, estimated: !real, pct: a != null && male ? C.runPercentile(d, time, a) : null };
+  }).filter(Boolean);
+}
+function runProgress() {
+  const runs = [...state.runs].sort((a, b) => (a.date + (a.time || '') < b.date + (b.time || '') ? -1 : 1));
+  if (runs.length < 2) return [];
+  const out = [], today = C.isoDate();
+  const paceOfSet = (set) => set.reduce((x, r) => x + r.movingTime, 0) / (set.reduce((x, r) => x + r.distance, 0) / 1000);
+  if (runs.length >= 6) {
+    const n = Math.min(5, Math.floor(runs.length / 2));
+    const first = paceOfSet(runs.slice(0, n)), last = paceOfSet(runs.slice(-n));
+    out.push({ icon: 'trend', text: last < first
+      ? `Your pace has improved ${C.round(((first - last) / first) * 100, 0)}%: ${C.fmtPace(first)}/km over your first ${n} runs, ${C.fmtPace(last)}/km over your last ${n}.`
+      : `Your last ${n} runs averaged ${C.fmtPace(last)}/km, vs ${C.fmtPace(first)}/km over your first ${n}.` });
+  }
+  const fastest = runs.filter((r) => r.distance >= 2000).reduce((a, b) => (!a || C.paceOf(b) < C.paceOf(a) ? b : a), null);
+  if (fastest) out.push({ icon: 'bolt', text: `Fastest pace: ${C.fmtPace(C.paceOf(fastest))}/km over ${C.round(fastest.distance / 1000, 2)} km on ${C.fmtDate(fastest.date)}.` });
+  const longest = runs.reduce((a, b) => (b.distance > a.distance ? b : a));
+  out.push({ icon: 'mountain', text: `Longest run: ${C.round(longest.distance / 1000, 2)} km on ${C.fmtDate(longest.date)}.` });
+  const km = (from, to) => runs.filter((r) => r.date > C.addDays(today, -from) && r.date <= C.addDays(today, -to)).reduce((x, r) => x + r.distance / 1000, 0);
+  const k1 = km(30, 0), k0 = km(60, 30);
+  if (k1 || k0) out.push({ icon: 'run', text: `${C.round(k1, 1)} km in the last 30 days${k0 ? `, ${k1 >= k0 ? 'up' : 'down'} from ${C.round(k0, 1)} km the month before` : ''}.` });
+  const n4 = runs.filter((r) => r.date > C.addDays(today, -28)).length;
+  out.push({ icon: 'clock', text: `${n4} run${n4 === 1 ? '' : 's'} in the last 4 weeks.` });
+  const total = runs.reduce((x, r) => x + r.distance / 1000, 0);
+  out.push({ icon: 'target', text: `${C.round(total, 1)} km over ${runs.length} runs since ${C.fmtDate(runs[0].date, true)}.` });
+  return out;
 }
 
 // ---------- views ----------
@@ -241,7 +288,8 @@ function viewRun() {
   const runs = runsDesc();
   const weeks = C.weeklyKm(state.runs, 12);
   const cur = weeks[weeks.length - 1], prev = weeks[weeks.length - 2];
-  const pred = racePredictions();
+  const times = raceTimes();
+  const progress = runProgress();
   const connected = !!s.refresh;
   const actions = `<button class="btn ghost" data-action="import-open">${icon('down')}Import</button><button class="btn" data-action="add-run">${icon('plus')}Add</button>`;
 
@@ -265,12 +313,15 @@ function viewRun() {
     <div class="card-head"><p class="big">${C.round(cur.km, 1)}<small>km this week</small></p><span class="aside">${p.weeklyRunKm ? `Goal ${p.weeklyRunKm} km` : `Last week ${C.round(prev.km, 1)} km`}</span></div>
     <div id="km-chart" class="chart"></div>
   </section>
-  ${pred ? `<div class="tiles two">
-    <div class="tile">${icon('clock')}<span class="tile-lab">5K</span><span class="tile-num">${C.fmtDuration(pred.p5)}</span></div>
-    <div class="tile">${icon('clock')}<span class="tile-lab">10K</span><span class="tile-num">${C.fmtDuration(pred.p10)}</span></div>
-    <div class="tile">${icon('clock')}<span class="tile-lab">Half marathon</span><span class="tile-num">${C.fmtDuration(pred.phm)}</span></div>
-    <div class="tile">${icon('bolt')}<span class="tile-lab">Fitness score</span><span class="tile-num">${C.round(pred.vdot, 1)}</span></div>
-  </div>` : ''}
+  ${times.length ? `<div class="tiles two">
+    ${times.map((x) => `<div class="tile">${icon('clock')}<span class="tile-lab">${x.label}${x.estimated ? ' <i class="est">estimated</i>' : ''}</span><span class="tile-num">${C.fmtDuration(x.time)}</span><span class="tile-sub">${x.pct != null ? `faster than <b>${x.pct}%</b>` : 'add birthday for ranking'}</span></div>`).join('')}
+    ${times[0].pct != null ? `<div class="tile">${icon('bolt')}<span class="tile-lab">Your level</span><span class="tile-num lvl">${C.levelName(times[0].pct)}</span><span class="tile-sub">from your 5K</span></div>` : ''}
+  </div>
+  ${age() != null ? `<p class="caption">Compared with male runners aged ${age()} (Running Level).</p>` : ''}` : ''}
+  ${progress.length ? `<section class="card">
+    <div class="card-head"><h2>Your progress</h2></div>
+    <ul class="insights">${progress.map((i) => `<li><span class="ins-ic">${icon(i.icon)}</span><div><p>${esc(i.text)}</p></div></li>`).join('')}</ul>
+  </section>` : ''}
   <section class="card flush">
     <div class="card-head pad"><h2>All runs</h2><span class="aside">${runs.length}</span></div>
     ${runs.length ? `<ul class="runs">${list}</ul>` : `<p class="empty pad">No runs yet.</p>`}
@@ -384,8 +435,8 @@ function viewWeight() {
   ${w.length ? `
   <div class="tiles">
     <div class="tile">${icon('scale')}<span class="tile-lab">Now</span><span class="tile-num">${kg}<small>kg</small></span></div>
-    <div class="tile">${icon('trend')}<span class="tile-lab">Since ${C.fmtDate(w[0].date)}</span><span class="tile-num">${C.signed(kg - w[0].kg)}<small>kg</small></span></div>
-    <div class="tile">${icon('bolt')}<span class="tile-lab">Avg per week</span><span class="tile-num">${t ? C.signed(t.perWeek, 2) : '–'}<small>kg</small></span></div>
+    <div class="tile">${icon('trend')}<span class="tile-lab">Last 4 weeks</span><span class="tile-num">${t ? C.signed(t.change) : '–'}<small>kg</small></span></div>
+    <div class="tile">${icon('bolt')}<span class="tile-lab">Avg per week</span><span class="tile-num">${t ? C.signed(t.perWeek, 2) : '–'}<small>kg</small></span><span class="tile-sub">last 4 weeks</span></div>
   </div>
   <section class="card">
     <div class="seg" role="group" aria-label="Chart range">${ranges.map(([k, l]) => `<button data-action="weight-range" data-range="${k}" aria-pressed="${ui.weightRange === k}">${l}</button>`).join('')}</div>
