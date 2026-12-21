@@ -421,3 +421,19 @@ i.est { font-style: normal; font-size: 10.5px; font-weight: 800; color: var(--li
 .ex.off .ex-meta { color: var(--danger); font-weight: 600; }
 .ex.off .ex-w { opacity: .4; }
 .ex .ex-w { min-width: 54px; }
+
+/* ---------- gym: dated days ---------- */
+.week-nav { display: flex; align-items: center; justify-content: center; gap: 12px; margin: -6px 0 12px; font-weight: 700; }
+.week-nav span { min-width: 120px; text-align: center; }
+.icon-btn.sm { width: 36px; height: 36px; }
+.icon-btn.sm .ic { width: 18px; height: 18px; stroke-width: 2.4; }
+.days button { height: 50px; width: 44px; border-radius: 16px; display: flex; flex-direction: column; align-items: center; justify-content: center; line-height: 1.05; }
+.days button small { font-size: 11px; font-weight: 700; opacity: .75; }
+.days button.has, .days button.fin, .days button.miss { color: var(--text); }
+.days button.has::after { background: var(--muted); }
+.days button.fin::after, .days button.miss::after { content: ''; position: absolute; left: 50%; bottom: -8px; width: 5px; height: 5px; margin-left: -2.5px; border-radius: 50%; }
+.days button.fin::after { background: var(--lime); }
+.days button.miss::after { background: var(--danger); }
+.days button[aria-pressed="true"]::after { bottom: -8px; }
+.date-sub { color: var(--muted); font-weight: 600; font-size: 15px; }
+.plan-note { margin: 0; padding-bottom: 14px; }

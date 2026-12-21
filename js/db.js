@@ -14,8 +14,8 @@ async function tx(mode, fn) {
   return new Promise((resolve, reject) => {
     const t = db.transaction(STORE, mode);
     const r = fn(t.objectStore(STORE));
-    t.oncomplete = () => resolve(r && r.result);
-    t.onerror = () => reject(t.error);
+    t.oncomplete = () => { db.close(); resolve(r && r.result); };
+    t.onerror = () => { db.close(); reject(t.error); };
   });
 }
 export const loadState = () => tx('readonly', (s) => s.get(KEY));
