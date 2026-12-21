@@ -559,7 +559,8 @@ const DEFAULT_PLATES = [25, 20, 15, 10, 5, 2.5, 1.25];
 const lib = () => state.gym.library;
 const libList = () => Object.entries(lib()).map(([key, x]) => ({ key, ...x })).sort((a, b) => a.name.localeCompare(b.name));
 const kgs = (n) => `${C.round(n, 2)}`;
-const plateText = (x) => (x.plates && x.plates.length ? `${x.bar ? `${kgs(x.bar)} bar + ` : ''}${x.plates.map(kgs).join(' + ')} a side` : '');
+const plateText = (x) => (x.equip === 'stack' && x.pins ? `pin ${x.pins} of ${stackOf(x).count}`
+  : x.equip !== 'stack' && x.plates && x.plates.length ? `${x.bar ? `${kgs(x.bar)} bar + ` : ''}${x.plates.map(kgs).join(' + ')} a side` : '');
 const daysUsing = (key) => DAYS.filter((d) => state.gym.days[d].some((i) => i.key === key));
 
 // Brings older data (exercises stored directly on each day) into the exercise list.
@@ -624,44 +625,101 @@ function viewGym() {
   </section>`;
 }
 
-// Plate picker, used when creating an exercise and when recording an increase.
-function platePicker(x = {}) {
-  const sel = x.plates || [];
-  return `<details class="plates-box"${sel.length ? ' open' : ''}><summary>${icon('gym')}Build the weight from plates</summary>
-    <div class="plate-top"><label>Bar <input name="bar" inputmode="decimal" value="${kgs(x.bar ?? state.gym.bar)}"> kg</label><button type="button" class="link" data-plate-clear>Clear plates</button></div>
-    <p class="fine">Tap a plate to add one to each side.</p>
-    <div class="plate-chips">${state.gym.plates.map((p) => `<button type="button" class="plate" data-plate="${p}">${kgs(p)}</button>`).join('')}</div>
-    <div class="plate-sel" data-plate-sel></div>
-    <input type="hidden" name="plates" value="${sel.join(',')}">
-  </details>`;
+// Weight picker for an exercise: a machine's weight stack (tap where the pin goes),
+// a bar with plates, or just typing the number.
+const DEFAULT_STACK = { plate: 5, count: 20, first: null };
+const stackOf = (x = {}) => ({ ...DEFAULT_STACK, ...(state.gym.stack || {}), ...(x.stack || {}) });
+// first = a top plate that weighs differently from the rest (some machines), else every plate is equal
+const stackWeight = (st, pins) => (pins <= 0 ? 0 : st.first != null ? st.first + st.plate * (pins - 1) : st.plate * pins);
+function equipPicker(x = {}) {
+  const eq = x.equip || (x.plates && x.plates.length ? 'plates' : 'stack');
+  const st = stackOf(x);
+  return `<div class="equip" data-equip>
+    <div class="seg seg3" role="group" aria-label="How the weight is loaded">${[['stack', 'Machine stack'], ['plates', 'Bar + plates'], ['none', 'Type it']].map(([k, l]) => `<button type="button" data-eq="${k}" aria-pressed="${eq === k}">${l}</button>`).join('')}</div>
+    <input type="hidden" name="equip" value="${eq}">
+    <div data-panel="stack"${eq === 'stack' ? '' : ' hidden'}>
+      <div class="three">
+        <label>Plate kg<input name="sPlate" inputmode="decimal" value="${kgs(st.plate)}"></label>
+        <label>Plates<input name="sCount" inputmode="numeric" value="${st.count}"></label>
+        <label>Top plate<input name="sFirst" inputmode="decimal" placeholder="same kg" value="${st.first != null ? kgs(st.first) : ''}"></label>
+      </div>
+      <p class="fine">Tap the plate the pin goes in.</p>
+      <div class="stack" data-stack></div>
+      <input type="hidden" name="pins" value="${x.equip === 'stack' && x.pins ? x.pins : ''}">
+    </div>
+    <div data-panel="plates"${eq === 'plates' ? '' : ' hidden'}>
+      <div class="plate-top"><label>Bar <input name="bar" inputmode="decimal" value="${kgs(x.bar ?? state.gym.bar)}"> kg</label><button type="button" class="link" data-plate-clear>Clear</button></div>
+      <p class="fine">Tap a plate to add one to each side.</p>
+      <div class="plate-chips">${state.gym.plates.map((p) => `<button type="button" class="plate" data-plate="${p}">${kgs(p)}</button>`).join('')}</div>
+      <div class="plate-sel" data-plate-sel></div>
+      <input type="hidden" name="plates" value="${(x.plates || []).join(',')}">
+    </div>
+  </div>`;
 }
-function bindPlates(form, onChange = () => {}) {
-  const box = form.querySelector('.plates-box');
-  if (!box) return;
-  const read = () => (form.plates.value ? form.plates.value.split(',').map(Number) : []);
-  const draw = () => {
-    const list = read(), bar = num(form.bar.value) || 0;
-    const total = bar + 2 * list.reduce((s, p) => s + p, 0);
-    box.querySelector('[data-plate-sel]').innerHTML = list.length
-      ? `${list.map((p, i) => `<button type="button" class="plate on" data-plate-rm="${i}" aria-label="Remove ${kgs(p)} kg plate">${kgs(p)} ×</button>`).join('')}<span class="plate-total">= ${kgs(total)} kg</span>`
-      : '';
-    return { list, total };
-  };
-  const apply = () => { const { list, total } = draw(); if (list.length) { form.weight.value = kgs(total); onChange(); } };
-  box.addEventListener('click', (e) => {
-    const add = e.target.closest('[data-plate]'), rm = e.target.closest('[data-plate-rm]'), clear = e.target.closest('[data-plate-clear]');
-    if (!add && !rm && !clear) return;
-    e.preventDefault();
-    const list = read();
-    if (add) list.push(Number(add.dataset.plate));
-    if (rm) list.splice(Number(rm.dataset.plateRm), 1);
-    form.plates.value = clear ? '' : list.join(',');
-    apply();
+function bindEquip(form, onChange = () => {}) {
+  const box = form.querySelector('[data-equip]');
+  const st = () => ({
+    plate: num(form.sPlate.value) || 0,
+    count: Math.min(60, Math.max(1, parseInt(form.sCount.value, 10) || 1)),
+    first: form.sFirst.value.trim() === '' ? null : num(form.sFirst.value),
   });
-  form.bar.addEventListener('input', apply);
-  // typing a weight by hand drops the plate breakdown if it no longer matches
-  form.weight.addEventListener('input', () => { const { list, total } = draw(); if (list.length && Math.abs(total - num(form.weight.value)) > 0.01) { form.plates.value = ''; draw(); } });
-  draw();
+  const pins = () => parseInt(form.pins.value, 10) || 0;
+  const drawStack = () => {
+    const s = st(), p = pins();
+    box.querySelector('[data-stack]').innerHTML = Array.from({ length: s.count }, (_, i) => {
+      const n = i + 1;
+      return `<button type="button" class="slab${n <= p ? ' on' : ''}${n === p ? ' pin' : ''}" data-pin="${n}" aria-label="Pin in plate ${n}: ${kgs(stackWeight(s, n))} kg"><span>${n}</span><b>${kgs(stackWeight(s, n))}</b></button>`;
+    }).join('');
+  };
+  const plates = () => (form.plates.value ? form.plates.value.split(',').map(Number) : []);
+  const plateTotal = () => (num(form.bar.value) || 0) + 2 * plates().reduce((t, x) => t + x, 0);
+  const drawPlates = () => {
+    const list = plates();
+    box.querySelector('[data-plate-sel]').innerHTML = list.length
+      ? `${list.map((p, i) => `<button type="button" class="plate on" data-plate-rm="${i}" aria-label="Remove ${kgs(p)} kg plate">${kgs(p)} ×</button>`).join('')}<span class="plate-total">= ${kgs(plateTotal())} kg</span>` : '';
+  };
+  const set = (w) => { form.weight.value = kgs(w); onChange(); };
+  const showTab = (eq) => {
+    form.equip.value = eq;
+    box.querySelectorAll('[data-eq]').forEach((b) => b.setAttribute('aria-pressed', b.dataset.eq === eq));
+    box.querySelectorAll('[data-panel]').forEach((p) => { p.hidden = p.dataset.panel !== eq; });
+  };
+  const setPins = (n) => { showTab('stack'); form.pins.value = Math.min(Math.max(1, n), st().count); drawStack(); set(stackWeight(st(), pins())); };
+  box.addEventListener('click', (e) => {
+    const t = e.target.closest('[data-eq],[data-pin],[data-plate],[data-plate-rm],[data-plate-clear]');
+    if (!t) return;
+    e.preventDefault();
+    if (t.dataset.eq) return showTab(t.dataset.eq);
+    if (t.dataset.pin) return setPins(Number(t.dataset.pin));
+    const list = plates();
+    if (t.dataset.plate) list.push(Number(t.dataset.plate));
+    if (t.dataset.plateRm != null) list.splice(Number(t.dataset.plateRm), 1);
+    form.plates.value = t.hasAttribute('data-plate-clear') ? '' : list.join(',');
+    drawPlates();
+    if (plates().length) set(plateTotal());
+  });
+  ['sPlate', 'sCount', 'sFirst'].forEach((n) => form[n].addEventListener('input', () => {
+    if (pins() > st().count) form.pins.value = st().count;
+    drawStack();
+    if (pins()) set(stackWeight(st(), pins()));
+  }));
+  form.bar.addEventListener('input', () => { drawPlates(); if (plates().length) set(plateTotal()); });
+  // typing a weight by hand drops a pin or plate breakdown that no longer matches
+  form.weight.addEventListener('input', () => {
+    const w = num(form.weight.value);
+    if (pins() && Math.abs(stackWeight(st(), pins()) - w) > 0.01) { form.pins.value = ''; drawStack(); }
+    if (plates().length && Math.abs(plateTotal() - w) > 0.01) { form.plates.value = ''; drawPlates(); }
+  });
+  drawStack(); drawPlates();
+  return { setPins, pins, clear: () => { form.pins.value = ''; form.plates.value = ''; drawStack(); drawPlates(); } };
+}
+// What the picker says about how the weight is loaded, for saving with the exercise.
+function readEquip(f) {
+  const stack = { plate: num(f.sPlate.value) || DEFAULT_STACK.plate, count: parseInt(f.sCount.value, 10) || DEFAULT_STACK.count, first: f.sFirst.value.trim() === '' ? null : num(f.sFirst.value) };
+  const pins = parseInt(f.pins.value, 10) || null, plates = f.plates.value ? f.plates.value.split(',').map(Number) : [];
+  if (f.equip.value === 'stack' && pins) return { equip: 'stack', stack, pins, plates: [], bar: null };
+  if (f.equip.value === 'plates' && plates.length) return { equip: 'plates', stack, pins: null, plates, bar: num(f.bar.value) || 0 };
+  return { equip: f.equip.value === 'stack' ? 'stack' : 'none', stack, pins: null, plates: [], bar: null };
 }
 
 function exerciseForm(x = {}, addToDay = '') {
@@ -675,7 +733,7 @@ function exerciseForm(x = {}, addToDay = '') {
       <label>Sets<input name="sets" inputmode="numeric" required value="${x.sets ?? 3}"></label>
       <label>Reps<input name="reps" inputmode="numeric" required value="${x.reps ?? 10}"></label>
     </div>
-    ${platePicker(x)}
+    ${equipPicker(x)}
     <button class="btn wide" type="submit">${x.key ? 'Save exercise' : addToDay ? `Create and add to ${DAY_NAME[addToDay]}` : 'Create exercise'}</button>
   </form>
   ${x.key ? `<div class="sheet-actions"><button class="btn danger" data-action="delete-exercise" data-key="${esc(x.key)}">Delete exercise</button></div>` : ''}`;
@@ -688,31 +746,34 @@ function increaseSheet(key) {
   <form data-form="increase" class="form">
     <input type="hidden" name="key" value="${esc(key)}">
     <label>New weight (kg)<input name="weight" inputmode="decimal" required value="${kgs(x.weight)}"></label>
-    <div class="quick">${[1.25, 2.5, 5].map((d) => `<button type="button" class="plate" data-inc="${d}">+${kgs(d)}</button>`).join('')}</div>
+    <div class="quick">${x.equip === 'stack' && x.pins ? [1, 2].map((n) => `<button type="button" class="plate" data-addpins="${n}">+${n} plate${n > 1 ? 's' : ''}</button>`).join('') : ''}${[1.25, 2.5, 5].map((d) => `<button type="button" class="plate" data-inc="${d}">+${kgs(d)} kg</button>`).join('')}</div>
     <div class="two">
       <label>Sets<input name="sets" inputmode="numeric" required value="${x.sets}"></label>
       <label>Reps<input name="reps" inputmode="numeric" required value="${x.reps}"></label>
     </div>
-    ${platePicker(x)}
+    ${equipPicker(x)}
     <p class="preview" id="inc-preview"></p>
     <button class="btn wide" type="submit">Record new weight</button>
   </form>`;
 }
 function bindIncrease() {
   const f = $('form[data-form="increase"]'), x = lib()[f.key.value];
+  let api;
   const preview = () => {
     const w = num(f.weight.value), d = w - x.weight;
     $('#inc-preview').innerHTML = !(w >= 0) ? 'Enter the new weight.' : d === 0 ? `Same as now (${kgs(x.weight)} kg).`
       : `<b>${d > 0 ? '+' : '−'}${kgs(Math.abs(d))} kg</b> from ${kgs(x.weight)} kg${x.weight ? ` (${d > 0 ? '+' : '−'}${Math.abs(Math.round((d / x.weight) * 100))} %)` : ''}`;
   };
   f.querySelectorAll('[data-inc]').forEach((b) => b.addEventListener('click', (e) => {
-    e.preventDefault(); f.weight.value = kgs(x.weight + Number(b.dataset.inc)); f.plates.value = ''; bindPlatesRedraw(f); preview();
+    e.preventDefault(); api.clear(); f.weight.value = kgs(x.weight + Number(b.dataset.inc)); preview();
+  }));
+  f.querySelectorAll('[data-addpins]').forEach((b) => b.addEventListener('click', (e) => {
+    e.preventDefault(); api.setPins((x.pins || 0) + Number(b.dataset.addpins));
   }));
   f.weight.addEventListener('input', preview);
-  bindPlates(f, preview);
+  api = bindEquip(f, preview);
   preview();
 }
-function bindPlatesRedraw(f) { const sel = f.querySelector('[data-plate-sel]'); if (sel && !f.plates.value) sel.innerHTML = ''; }
 
 function librarySheet() {
   const all = libList();
@@ -721,7 +782,14 @@ function librarySheet() {
   ${all.length ? `<ul class="lib-list">${all.map((x) => { const used = daysUsing(x.key); return `<li><button class="lib-row" data-action="edit-exercise" data-key="${esc(x.key)}">
     <span>${esc(x.name)}<small>${x.sets} × ${x.reps}${used.length ? `, ${used.map((d) => DAY_NAME[d].slice(0, 3)).join(' ')}` : ', not on any day'}</small></span><b>${kgs(x.weight)} kg</b></button></li>`; }).join('')}</ul>`
     : `<p class="empty">No exercises yet.</p>`}
-  <h3>Your plates</h3>
+  <h3>Default machine stack</h3>
+  <p class="fine">New exercises start with this; you can change it per machine.</p>
+  <form data-form="stack-default" class="add-day stack-default">
+    <label class="inline">Each plate<input name="plate" inputmode="decimal" value="${kgs(stackOf().plate)}"> kg</label>
+    <label class="inline">Plates<input name="count" inputmode="numeric" value="${stackOf().count}"></label>
+    <button class="btn ghost" type="submit">Save</button>
+  </form>
+  <h3>Barbell plates</h3>
   <p class="fine">Tap a plate to remove it.</p>
   <div class="plate-chips">${state.gym.plates.map((p) => `<button type="button" class="plate" data-action="remove-plate" data-p="${p}" aria-label="Remove ${kgs(p)} kg plate">${kgs(p)} ×</button>`).join('')}</div>
   <form data-form="add-plate" class="add-day"><input name="p" inputmode="decimal" placeholder="Add a plate, e.g. 7.5" aria-label="Plate weight in kg"><button class="btn" type="submit">Add</button></form>
@@ -1039,8 +1107,8 @@ const actions = {
   },
   'gym-day': (el) => { ui.gymDay = el.dataset.day; rerender(); },
   library: () => openSheet(librarySheet()),
-  'new-exercise': () => openSheet(exerciseForm(), () => bindPlates($('form[data-form="exercise"]'))),
-  'edit-exercise': (el) => openSheet(exerciseForm({ key: el.dataset.key, ...lib()[el.dataset.key] }), () => bindPlates($('form[data-form="exercise"]'))),
+  'new-exercise': () => openSheet(exerciseForm(), () => bindEquip($('form[data-form="exercise"]'))),
+  'edit-exercise': (el) => openSheet(exerciseForm({ key: el.dataset.key, ...lib()[el.dataset.key] }), () => bindEquip($('form[data-form="exercise"]'))),
   'delete-exercise': async (el) => {
     const k = el.dataset.key, x = lib()[k];
     if (!confirm(`Delete ${x.name}? It's removed from every day; its progress history is kept.`)) return;
@@ -1139,8 +1207,7 @@ const forms = {
     if (!(sets > 0 && reps > 0)) return toast('Enter sets and reps as whole numbers');
     const oldKey = f.key.value, key = C.exKey(name);
     if (key !== oldKey && lib()[key]) return toast(`You already have “${lib()[key].name}”.`);
-    const plates = f.plates.value ? f.plates.value.split(',').map(Number) : [];
-    const entry = { name, weight, sets, reps, bar: plates.length ? num(f.bar.value) || 0 : null, plates };
+    const entry = { name, weight, sets, reps, ...readEquip(f) };
     if (oldKey && oldKey !== key) { // renamed: move days and history over
       delete lib()[oldKey];
       for (const d of DAYS) state.gym.days[d].forEach((i) => { if (i.key === oldKey) i.key = key; });
@@ -1156,11 +1223,10 @@ const forms = {
     const x = lib()[f.key.value], weight = num(f.weight.value), sets = parseInt(f.sets.value, 10), reps = parseInt(f.reps.value, 10);
     if (!(weight >= 0)) return toast('Enter the new weight in kg');
     if (!(sets > 0 && reps > 0)) return toast('Enter sets and reps as whole numbers');
-    const plates = f.plates.value ? f.plates.value.split(',').map(Number) : [];
     const before = x.weight;
     const res = recordLift(x.name, weight, sets, reps);
     if (!res) return toast('That’s the same as now.');
-    Object.assign(x, { weight, sets, reps, plates, bar: plates.length ? num(f.bar.value) || 0 : null });
+    Object.assign(x, { weight, sets, reps, ...readEquip(f) });
     await save(); closeSheet(); rerender();
     const d = weight - before;
     toast(d ? `${x.name}: ${kgs(weight)} kg (${d > 0 ? '+' : '−'}${kgs(Math.abs(d))}) recorded` : `${x.name}: ${sets} × ${reps} recorded`);
@@ -1183,7 +1249,7 @@ const forms = {
   },
   'add-to-day': async (f) => {
     const key = f.key.value;
-    if (key === '__new') return openSheet(exerciseForm({}, ui.gymDay), () => bindPlates($('form[data-form="exercise"]')));
+    if (key === '__new') return openSheet(exerciseForm({}, ui.gymDay), () => bindEquip($('form[data-form="exercise"]')));
     if (!key) return toast(libList().length ? 'Pick an exercise from the list' : 'Create an exercise first');
     state.gym.days[ui.gymDay].push({ id: uid(), key });
     await save(); rerender(); toast(`${lib()[key].name} added to ${DAY_NAME[ui.gymDay]}s`);
@@ -1198,6 +1264,13 @@ const forms = {
     if (!(p > 0 && p <= 100)) return toast('Enter a plate weight in kg, like 7.5');
     if (!state.gym.plates.includes(p)) state.gym.plates = [...state.gym.plates, p].sort((a, b) => b - a);
     await save(); openSheet(librarySheet());
+  },
+  'stack-default': async (f) => {
+    const plate = num(f.plate.value), count = parseInt(f.count.value, 10);
+    if (!(plate > 0 && plate <= 50)) return toast('Enter the plate weight in kg, like 5');
+    if (!(count > 0 && count <= 60)) return toast('Enter how many plates are in the stack');
+    state.gym.stack = { plate, count, first: null };
+    await save(); toast(`Default stack: ${count} plates of ${kgs(plate)} kg`);
   },
   bar: async (f) => {
     const b = num(f.bar.value);
@@ -1277,7 +1350,7 @@ document.addEventListener('click', (e) => {
 document.addEventListener('change', (e) => {
   if (e.target.matches('input[data-action="import"]') && e.target.files[0]) importBackup(e.target.files[0]);
   if (e.target.matches('input[data-action="import-runs"]') && e.target.files.length) importRuns([...e.target.files]);
-  if (e.target.matches('form[data-form="add-to-day"] select') && e.target.value === '__new') { e.target.value = ''; openSheet(exerciseForm({}, ui.gymDay), () => bindPlates($('form[data-form="exercise"]'))); }
+  if (e.target.matches('form[data-form="add-to-day"] select') && e.target.value === '__new') { e.target.value = ''; openSheet(exerciseForm({}, ui.gymDay), () => bindEquip($('form[data-form="exercise"]'))); }
 });
 document.addEventListener('submit', (e) => {
   const f = e.target.closest('form[data-form]');
