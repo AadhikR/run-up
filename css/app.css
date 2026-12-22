@@ -301,12 +301,12 @@ textarea.copy { font-size: 13px; margin: 12px 0 4px; resize: none; }
 .tabbar {
   position: absolute; z-index: 20; left: 50%; transform: translateX(-50%);
   bottom: var(--nav-bottom); width: min(calc(100% - 32px), 420px); height: var(--nav-h);
-  display: grid; grid-template-columns: repeat(4, 1fr); padding: 6px; border-radius: 999px;
+  display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; padding: 6px; border-radius: 999px;
   background: #1C1F1C; box-shadow: 0 10px 28px rgba(0, 0, 0, .55), inset 0 0 0 1px rgba(255, 255, 255, .06);
   --i: 0;
 }
 .tab-ind {
-  position: absolute; top: 6px; bottom: 6px; left: 6px; width: calc((100% - 12px) / 4);
+  position: absolute; top: 6px; bottom: 6px; left: 6px; width: calc((100% - 12px) / var(--n, 4));
   border-radius: 999px; background: var(--lime);
   transform: translate3d(calc(var(--i) * 100%), 0, 0); transition: transform .38s var(--ease);
   will-change: transform;
@@ -447,3 +447,35 @@ body.setup main { bottom: 0; }
 .welcome-lede { color: var(--muted); font-size: 17px; line-height: 1.5; margin: 0 0 28px; max-width: 34ch; }
 .welcome-note { color: var(--muted); font-size: 13px; line-height: 1.45; margin: 2px 2px 0; }
 .welcome-alt { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 26px; padding-top: 20px; border-top: 1px solid var(--card-2); color: var(--muted); font-size: 14px; font-weight: 600; }
+.tabbar button[hidden] { display: none; }
+
+/* ---------- choosing what to track ---------- */
+.mod-pick { border: 0; padding: 0; margin: 0; display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.mod-pick legend { font-size: 14px; color: var(--muted); font-weight: 600; margin-bottom: 6px; padding: 0; }
+.form .mod-pick label { position: relative; flex-direction: column; align-items: center; justify-content: center; gap: 6px; min-height: 78px; border-radius: 16px; background: var(--card-2); border: 1.5px solid transparent; color: var(--muted); font-weight: 700; cursor: pointer; transition: border-color .15s, color .15s, background .15s; }
+.form .mod-pick input { position: absolute; opacity: 0; width: 1px; height: 1px; min-height: 0; }
+.mod-pick .ic { width: 24px; height: 24px; }
+.form .mod-pick label:has(input:checked) { border-color: var(--lime); color: var(--text); background: rgba(197, 242, 58, .08); }
+.mod-pick label:has(input:checked) .ic { color: var(--lime); }
+.mod-pick label:has(input:focus-visible) { outline: 2px solid var(--lime); outline-offset: 2px; }
+
+/* ---------- exercise search ---------- */
+.search { width: 100%; border: 1.5px solid transparent; border-radius: 14px; padding: 12px 14px; background: var(--card-2); color: var(--text); font-size: 16px; min-height: 50px; margin: 12px 0 4px; }
+.search:focus { outline: none; border-color: var(--lime); }
+#sheet-body section[data-grp] h3 { margin: 18px 0 0; }
+.lib-row .ic { width: 20px; height: 20px; color: var(--lime); flex: none; }
+.lib-list li[hidden], section[data-grp][hidden] { display: none; }
+.wide-add { width: 100%; }
+
+/* ---------- how-to guide ---------- */
+.guide { padding-top: 4px; }
+.guide-dots { display: flex; gap: 6px; margin-bottom: 22px; }
+.guide-dots span { width: 6px; height: 6px; border-radius: 99px; background: var(--card-2); transition: width .25s var(--ease), background .25s; }
+.guide-dots span.on { width: 20px; background: var(--lime); }
+.guide-ic { display: grid; place-items: center; width: 52px; height: 52px; border-radius: 16px; background: rgba(197, 242, 58, .12); color: var(--lime); margin-bottom: 14px; }
+.guide-ic .ic { width: 26px; height: 26px; }
+.guide h2 { font-size: 28px; font-weight: 800; letter-spacing: -.02em; margin: 0 0 10px; }
+.guide-list { margin: 0; padding: 0; list-style: none; display: grid; gap: 12px; min-height: 180px; }
+.guide-list li { position: relative; padding-left: 18px; line-height: 1.5; color: var(--text); }
+.guide-list li::before { content: ""; position: absolute; left: 0; top: .62em; width: 6px; height: 6px; border-radius: 99px; background: var(--lime); }
+.guide-nav { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 24px; }

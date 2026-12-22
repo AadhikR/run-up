@@ -3,6 +3,7 @@ import { loadState, saveState, persist } from './db.js';
 import * as S from './strava.js';
 import { weightChart, barChart, sparkline, routeSvg } from './charts.js';
 import { importFiles } from './importer.js';
+import { CATALOG, matches } from './exercises.js';
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -10,6 +11,9 @@ const n0 = (x) => Math.round(x).toLocaleString('en-GB');
 const DAYS = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'];
 const DAY_NAME = { mon: 'Monday', tue: 'Tuesday', wed: 'Wednesday', thu: 'Thursday', fri: 'Friday', sat: 'Saturday', sun: 'Sunday' };
 const todayKey = () => DAYS[(new Date().getDay() + 6) % 7];
+// Which parts of the app the person tracks (Home is always on).
+const MODULES = [['run', 'Running'], ['gym', 'Gym'], ['weight', 'Weight']];
+const on = (m) => !state.profile.modules || state.profile.modules[m] !== false;
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
 
 let state;
@@ -19,7 +23,7 @@ const ui = { gymDate: C.isoDate(), weightRange: 'all' };
 function defaultState() {
   return {
     v: 1,
-    profile: { name: '', dob: null, sex: null, onboarded: false, height: null, activity: 1.375, goalType: 'gain', goalWeight: null, goalStart: null, weeklyRunKm: null },
+    profile: { name: '', dob: null, sex: null, onboarded: false, modules: { run: true, gym: true, weight: true }, height: null, activity: 1.375, goalType: 'gain', goalWeight: null, goalStart: null, weeklyRunKm: null },
     weights: [],
     runs: [],
     gym: { days: Object.fromEntries(DAYS.map((d) => [d, []])), history: {}, sessions: [], library: {}, dayNames: {}, plates: [25, 20, 15, 10, 5, 2.5, 1.25], bar: 20 },
@@ -105,7 +109,7 @@ function ring(pct, inner, size = 112) {
 // ---------- insights: short and to the point ----------
 function insights() {
   const out = [];
-  const w = weights(), p = state.profile, today = C.isoDate();
+  const w = on('weight') ? weights() : [], p = state.profile, today = C.isoDate();
   if (w.length) {
     const kg = w[w.length - 1].kg;
     const t = C.weightTrend(w);
@@ -155,7 +159,7 @@ function insights() {
     const up = lifts.filter((l) => l.diff > 0);
     if (up.length) out.push({ area: 'Gym', text: `${up.length} of ${lifts.length} lifts above baseline, up ${C.round((up.reduce((s, l) => s + l.pct, 0) / up.length) * 100, 0)} % on average.` });
   }
-  return out;
+  return out.filter((i) => on({ Weight: 'weight', Goal: 'weight', Nutrition: 'weight', Running: 'run', Gym: 'gym' }[i.area] || 'weight'));
 }
 
 function racePredictions() {
@@ -231,9 +235,10 @@ function viewHome() {
   const skipped = new Set(Object.keys(logs).filter((dt) => !logs[dt].finished && logs[dt].exercises.some((e) => !e.done)));
   const gymThisWeek = doneDates.filter((dt) => dt >= ws && dt <= C.addDays(ws, 6)).length;
   // which days this week had a run or a gym session
-  const active = new Set([...state.runs.map((r) => r.date), ...doneDates]);
+  const active = new Set([...(on('run') ? state.runs.map((r) => r.date) : []), ...(on('gym') ? doneDates : [])]);
   const days = DAYS.map((k, i) => { const date = C.addDays(ws, i); return { k, date, on: active.has(date), skip: !active.has(date) && skipped.has(date), today: date === today }; });
   const activeCount = days.filter((x) => x.on).length;
+  const ins = insights();
 
   const ringHtml = `<button class="ring-set" data-action="goal" aria-label="${gp ? 'Change goal weight' : 'Set a goal weight'}">${gp
     ? ring(gp.pct, `<b>${Math.round(gp.pct * 100)}%</b><span>to ${gp.goal} kg</span>`)
@@ -245,7 +250,7 @@ function viewHome() {
     <button class="icon-btn" data-action="open-settings" aria-label="Settings">${icon('gear')}</button>
   </header>
 
-  <section class="hero">
+  ${on('weight') ? `<section class="hero">
     <div class="hero-grid">
       <div>
         <p class="hero-label">Body weight</p>
@@ -255,24 +260,24 @@ function viewHome() {
       ${ringHtml}
     </div>
     ${gp ? `<div class="hero-foot"><span>Start <b>${gp.start} kg</b></span><span><b>${Math.abs(C.round(gp.left, 1))} kg</b> to go</span></div>` : ''}
-  </section>
+  </section>` : ''}
 
-  <section class="card">
+  ${on('run') || on('gym') ? `<section class="card">
     <div class="card-head"><h2>This week</h2><span class="aside">${activeCount} of 7 days active</span></div>
     <div class="week-dots">${days.map((x) => `<span class="wd${x.on ? ' on' : ''}${x.skip ? ' skip' : ''}${x.today ? ' today' : ''}" title="${C.fmtDay(x.date)}${x.skip ? ', workout skipped' : ''}">${x.on ? icon('check') : x.skip ? icon('x') : DAY_NAME[x.k][0]}</span>`).join('')}</div>
     <div class="week-bar"><span style="width:${(activeCount / 7) * 100}%"></span></div>
-  </section>
+  </section>` : ''}
 
-  <div class="tiles">
-    <button class="tile" data-tab="run">${icon('run')}<span class="tile-lab">Running</span><span class="tile-num">${C.round(wk.km, 1)}<small>km</small></span><span class="tile-sub">${p.weeklyRunKm ? `of ${p.weeklyRunKm} km` : `${wk.count} run${wk.count === 1 ? '' : 's'}`}</span></button>
-    <button class="tile" data-tab="gym">${icon('gym')}<span class="tile-lab">Gym</span><span class="tile-num">${gymThisWeek}</span><span class="tile-sub">sessions</span></button>
-    <button class="tile" data-tab="weight">${icon('scale')}<span class="tile-lab">Weekly avg</span><span class="tile-num">${weekDelta()}</span><span class="tile-sub">vs last week</span></button>
+  <div class="tiles" style="grid-template-columns:repeat(${MODULES.filter(([m]) => on(m)).length}, 1fr)">
+    ${on('run') ? `<button class="tile" data-tab="run">${icon('run')}<span class="tile-lab">Running</span><span class="tile-num">${C.round(wk.km, 1)}<small>km</small></span><span class="tile-sub">${p.weeklyRunKm ? `of ${p.weeklyRunKm} km` : `${wk.count} run${wk.count === 1 ? '' : 's'}`}</span></button>` : ''}
+    ${on('gym') ? `<button class="tile" data-tab="gym">${icon('gym')}<span class="tile-lab">Gym</span><span class="tile-num">${gymThisWeek}</span><span class="tile-sub">sessions</span></button>` : ''}
+    ${on('weight') ? `<button class="tile" data-tab="weight">${icon('scale')}<span class="tile-lab">Weekly avg</span><span class="tile-num">${weekDelta()}</span><span class="tile-sub">vs last week</span></button>` : ''}
   </div>
 
-  <section class="card">
+  ${ins.length ? `<section class="card">
     <div class="card-head"><h2>Insights</h2></div>
-    <ul class="insights">${insights().map((i) => `<li><span class="ins-ic">${icon(AREA_ICON[i.area] || 'bolt')}</span><div><b>${i.area}</b><p>${esc(i.text)}</p></div></li>`).join('')}</ul>
-  </section>`;
+    <ul class="insights">${ins.map((i) => `<li><span class="ins-ic">${icon(AREA_ICON[i.area] || 'bolt')}</span><div><b>${i.area}</b><p>${esc(i.text)}</p></div></li>`).join('')}</ul>
+  </section>` : ''}`;
 }
 function weekDelta() {
   const wa = C.weeklyAverages(weights());
@@ -638,8 +643,6 @@ function viewGym() {
   const doneCount = rows.filter((r) => r.done).length;
   const lifts = liftSummaries();
   const dayName = state.gym.dayNames[day];
-  const all = libList();
-  const unused = all.filter((x) => !rows.some((r) => r.key === x.key));
   const chips = DAYS.map((d, i) => {
     const dt = C.addDays(ws, i), lg = state.gym.log[dt];
     const mark = lg ? (lg.finished ? 'fin' : lg.exercises.some((e) => !e.done) ? 'miss' : 'has') : state.gym.days[d].length ? 'has' : '';
@@ -666,14 +669,7 @@ function viewGym() {
       ${canLog && !(log && log.finished) ? `<button class="skip-btn${off ? ' on' : ''}" data-action="skip-ex" data-key="${esc(r.key)}" data-date="${date}" aria-pressed="${off}" aria-label="${off ? `Undo: mark ${esc(r.name)} as done` : `Mark ${esc(r.name)} as not done`}">${off ? 'Undo' : "Didn't do"}</button>` : ''}
       ${!past && x ? `<button class="inc-btn" data-action="increase" data-key="${esc(r.key)}" aria-label="Record an increase for ${esc(r.name)}">${icon('plus')}</button>` : ''}
     </li>`; }).join('')}</ul>` : `<p class="empty pad">${log ? 'Nothing logged for this day.' : `Nothing planned for ${DAY_NAME[day]}s.`}</p>`}
-    <form data-form="add-to-day" class="add-day pad">
-      <select name="key" aria-label="Add an exercise to ${DAY_NAME[day]}s">
-        <option value="">${unused.length ? `Add to ${DAY_NAME[day]}s…` : all.length ? 'All your exercises are on this day' : 'Create your first exercise…'}</option>
-        ${unused.map((x) => `<option value="${esc(x.key)}">${esc(x.name)}, ${kgs(x.weight)} kg</option>`).join('')}
-        <option value="__new">+ New exercise…</option>
-      </select>
-      <button class="btn" type="submit">Add</button>
-    </form>
+    <div class="add-day pad"><button class="btn ghost wide-add" data-action="pick-open">${icon('plus')}Add exercise to ${DAY_NAME[day]}s</button></div>
     ${rows.length && canLog ? `<div class="ex-actions">${log && log.finished
       ? `<div class="session-state">${icon('check')}${isToday ? 'Workout done' : 'Logged'}${doneCount < rows.length ? `, ${doneCount} of ${rows.length}` : ''}<button class="link" data-action="undo-session" data-date="${date}">Undo</button></div>`
       : `<button class="btn wide" data-action="workout-done" data-date="${date}">${icon('check')}${isToday ? 'Finish workout' : `Log ${DAY_NAME[day]} ${C.fmtDate(date)}`}${doneCount < rows.length ? ` (${doneCount} of ${rows.length})` : ''}</button>`}</div>`
@@ -803,6 +799,88 @@ function exerciseForm(x = {}, addToDay = '') {
   ${x.key ? `<div class="sheet-actions"><button class="btn danger" data-action="delete-exercise" data-key="${esc(x.key)}">Delete exercise</button></div>` : ''}`;
 }
 
+// ----- exercise picker: your exercises first, then common ones, with search -----
+function pickerSheet() {
+  const d = gymDay(), date = ui.gymDate;
+  const lg = state.gym.log[date];
+  const onDay = new Set([...state.gym.days[d].map((i) => i.key), ...(lg ? lg.exercises.map((e) => e.key) : [])]);
+  const mine = libList().filter((x) => !onDay.has(x.key));
+  const groups = {};
+  for (const x of CATALOG) if (!lib()[C.exKey(x.name)]) (groups[x.group] = groups[x.group] || []).push(x);
+  const row = (attrs, name, sub) => `<li data-find="${esc(name)} ${esc(sub)}"><button class="lib-row" ${attrs}><span>${esc(name)}<small>${esc(sub)}</small></span>${icon('plus')}</button></li>`;
+  const EQ = { plates: 'Bar or plates', stack: 'Machine or cable', none: 'Dumbbells or bodyweight' };
+  return `<h2 id="sheet-title">Add to ${DAY_NAME[d]}s</h2>
+  <input type="search" class="search" data-search placeholder="Search, e.g. curl, chest, squat" aria-label="Search exercises" autocomplete="off" enterkeyhint="search">
+  ${mine.length ? `<section data-grp><h3>Your exercises</h3><ul class="lib-list">${mine.map((x) => row(`data-action="pick-ex" data-key="${esc(x.key)}"`, x.name, `${kgs(x.weight)} kg, ${x.sets} × ${x.reps}`)).join('')}</ul></section>` : ''}
+  ${Object.entries(groups).map(([g, list]) => `<section data-grp><h3>${g}</h3><ul class="lib-list">${list.map((x) => row(`data-action="pick-new" data-name="${esc(x.name)}" data-equip="${x.equip}"`, x.name, `${g}, ${EQ[x.equip]}`)).join('')}</ul></section>`).join('')}
+  <p class="empty" data-none hidden>No exercise matches that.</p>
+  <button class="btn ghost wide" data-action="pick-custom" data-custom>${icon('plus')}<span>Create your own exercise</span></button>`;
+}
+// Filters [data-find] rows by the search box; hides empty groups and names the custom button.
+function bindSearch() {
+  const box = $('#sheet-body'), input = $('[data-search]', box);
+  if (!input) return;
+  input.addEventListener('input', () => {
+    const q = input.value.trim();
+    let shown = 0;
+    box.querySelectorAll('[data-find]').forEach((li) => { const ok = !q || matches(li.dataset.find, q); li.hidden = !ok; if (ok) shown++; });
+    box.querySelectorAll('[data-grp]').forEach((g) => { g.hidden = !g.querySelector('[data-find]:not([hidden])'); });
+    const none = $('[data-none]', box); if (none) none.hidden = shown > 0;
+    const c = $('[data-custom] span', box); if (c) c.textContent = q ? `Create “${q}”` : 'Create your own exercise';
+  });
+}
+async function addToDay(key) {
+  const d = gymDay(), lg = state.gym.log[ui.gymDate];
+  if (!state.gym.days[d].some((i) => i.key === key)) state.gym.days[d].push({ id: uid(), key }); // weekly plan
+  if (lg && !lg.exercises.some((e) => e.key === key)) lg.exercises.push(snap(key)); // this date's record
+  await save(); closeSheet(); rerender(); toast(`${lib()[key].name} added to ${DAY_NAME[d]}s`);
+}
+const newExercise = (x) => openSheet(exerciseForm(x, gymDay()), () => { const f = $('form[data-form="exercise"]'); bindEquip(f); (x.name ? f.weight : f.name).focus(); });
+
+// ----- how-to guide: one page per tab in use, then a note on backups -----
+function guidePages() {
+  const pages = [{ ic: 'bolt', t: 'Home', pts: [
+    on('run') || on('gym') ? `The week strip shows which days you ${on('run') && on('gym') ? 'ran or trained' : on('run') ? 'ran' : 'trained'}.` : null,
+    on('weight') ? 'Tap Log weight to add a weigh-in, and tap the ring to set a goal weight.' : null,
+    'Insights update as you log, with targets worked out from your own trend.',
+    'The gear opens Settings, where you can change your details and which tabs you use.',
+  ] }];
+  if (on('run')) pages.push({ ic: 'run', t: 'Running', pts: [
+    'Tap Add to log a run with its distance and time. You’ll see about how many calories it used, so you can eat them back.',
+    'Tap Import to bring in your Strava history: download your data at strava.com (Settings, My Account, Download or delete your account), then choose the zip file. Runs already here are skipped.',
+    'Your 5K, 10K and half marathon times are ranked against runners of your age and sex. Times marked estimated are predicted from your other runs.',
+  ] });
+  if (on('gym')) pages.push({ ic: 'gym', t: 'Gym', pts: [
+    'Pick a day at the top, then tap Add exercise. Search the common list or create your own.',
+    'Whatever you put on a weekday repeats every week.',
+    'The first weight you enter is your baseline. Tap + when you lift heavier and your progress is recorded.',
+    'Tap Didn’t do for anything you skipped, then Finish workout to log the day.',
+  ] });
+  if (on('weight')) pages.push({ ic: 'scale', t: 'Weight', pts: [
+    'Weigh in whenever you like. Days you miss are filled in from the weigh-ins either side.',
+    'See your weekly averages and your trend over the last 4 weeks.',
+    'Have older weigh-ins? Paste them in as a list, one date and weight per line.',
+  ] });
+  pages.push({ ic: 'down', t: 'Keep your data safe', pts: [
+    'Everything is stored on this phone only. There is no account and nothing is uploaded.',
+    'Removing Run Up from your home screen deletes its data, so save a backup in Settings now and then.',
+  ] });
+  return pages;
+}
+function guideSheet(i = 0) {
+  const pages = guidePages(), pg = pages[i], last = i === pages.length - 1;
+  return `<div class="guide">
+    <div class="guide-dots" aria-hidden="true">${pages.map((_, j) => `<span class="${j === i ? 'on' : ''}"></span>`).join('')}</div>
+    <span class="guide-ic">${icon(pg.ic)}</span>
+    <h2 id="sheet-title">${pg.t}</h2>
+    <ul class="guide-list">${pg.pts.filter(Boolean).map((t) => `<li>${esc(t)}</li>`).join('')}</ul>
+    <div class="guide-nav">
+      ${i ? `<button class="btn ghost" data-action="guide-step" data-i="${i - 1}">Back</button>` : `<button class="btn ghost" data-action="close-sheet">Skip</button>`}
+      ${last ? `<button class="btn" data-action="close-sheet">Done</button>` : `<button class="btn" data-action="guide-step" data-i="${i + 1}">Next</button>`}
+    </div>
+  </div>`;
+}
+
 function increaseSheet(key) {
   const x = lib()[key];
   return `<h2 id="sheet-title">${esc(x.name)}</h2>
@@ -843,7 +921,8 @@ function librarySheet() {
   const all = libList();
   return `<h2 id="sheet-title">My exercises</h2>
   <button class="btn wide" data-action="new-exercise">${icon('plus')}New exercise</button>
-  ${all.length ? `<ul class="lib-list">${all.map((x) => { const used = daysUsing(x.key); return `<li><button class="lib-row" data-action="edit-exercise" data-key="${esc(x.key)}">
+  ${all.length > 5 ? `<input type="search" class="search" data-search placeholder="Search your exercises" aria-label="Search your exercises" autocomplete="off">` : ''}
+  ${all.length ? `<ul class="lib-list">${all.map((x) => { const used = daysUsing(x.key); return `<li data-find="${esc(x.name)}"><button class="lib-row" data-action="edit-exercise" data-key="${esc(x.key)}">
     <span>${esc(x.name)}<small>${x.sets} × ${x.reps}${used.length ? `, ${used.map((d) => DAY_NAME[d].slice(0, 3)).join(' ')}` : ', not on any day'}</small></span><b>${kgs(x.weight)} kg</b></button></li>`; }).join('')}</ul>`
     : `<p class="empty">No exercises yet.</p>`}
   <h3>Default machine stack</h3>
@@ -1000,6 +1079,9 @@ function settingsSheet() {
     <label>Daily activity (excluding runs)<select name="activity">
       ${[[1.2, 'Mostly sitting'], [1.375, 'Light: on your feet some of the day, gym 3×/week'], [1.55, 'Moderate: lots of walking or an active job, plus gym'], [1.725, 'Very active: physical job plus hard training']].map(([v, l]) => `<option value="${v}" ${p.activity === v ? 'selected' : ''}>${l}</option>`).join('')}
     </select></label>
+      <fieldset class="mod-pick"><legend>Tabs to show</legend>
+        ${MODULES.map(([m, l]) => `<label><input type="checkbox" name="mod" value="${m}"${on(m) ? ' checked' : ''}>${icon(m === 'weight' ? 'scale' : m)}<span>${l}</span></label>`).join('')}
+      </fieldset>
     <h3>Goals</h3>
     <div class="two">
       <label>Goal<select name="goalType">${[['gain', 'Gain weight (lean)'], ['maintain', 'Maintain'], ['lose', 'Lose fat']].map(([v, l]) => `<option value="${v}" ${p.goalType === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
@@ -1031,6 +1113,11 @@ function settingsSheet() {
   </section>
 
   <section class="settings-sec">
+    <h3>Help</h3>
+    <button class="btn ghost wide" data-action="guide">How to use Run Up</button>
+  </section>
+
+  <section class="settings-sec">
     <h3>Backup</h3>
     <p class="fine">Your data lives only on this phone. Save a backup now and then. Restoring adds the backup's data to what's here; nothing is removed.</p>
     <div class="sheet-actions">
@@ -1051,6 +1138,9 @@ function viewWelcome() {
     <p class="welcome-lede">Track runs, gym sessions and weight in one place. Everything stays on this phone, with no account to make.</p>
     <form data-form="welcome" class="form">
       <label>Your name<input name="name" autocomplete="given-name" placeholder="Alex" required></label>
+      <fieldset class="mod-pick"><legend>What do you want to track?</legend>
+        ${MODULES.map(([m, l]) => `<label><input type="checkbox" name="mod" value="${m}"${true ? ' checked' : ''}>${icon(m === 'weight' ? 'scale' : m)}<span>${l}</span></label>`).join('')}
+      </fieldset>
       <div class="two">
         <label>Birthday<input type="date" name="dob" max="${C.isoDate()}"></label>
         <label>Sex<select name="sex"><option value="" selected disabled>Choose</option>${opt('male', 'Male')}${opt('female', 'Female')}</select></label>
@@ -1078,14 +1168,21 @@ const after = { run: afterRun, weight: afterWeight };
 // #view is the scrolling area (the page itself never scrolls; see app.css).
 const TAB_ORDER = ['home', 'run', 'gym', 'weight'];
 function setNav() {
-  document.querySelectorAll('.tabbar button').forEach((b) => b.setAttribute('aria-current', b.dataset.tab === tab ? 'page' : 'false'));
-  $('.tabbar').style.setProperty('--i', TAB_ORDER.indexOf(tab));
+  const shown = TAB_ORDER.filter((t) => t === 'home' || on(t));
+  document.querySelectorAll('.tabbar button').forEach((b) => {
+    b.hidden = !shown.includes(b.dataset.tab);
+    b.setAttribute('aria-current', b.dataset.tab === tab ? 'page' : 'false');
+  });
+  const bar = $('.tabbar');
+  bar.style.setProperty('--n', shown.length);
+  bar.style.setProperty('--i', Math.max(0, shown.indexOf(tab)));
 }
 function render(animate = false) {
   const v = $('#view');
   const setup = !state.profile.onboarded;
   document.body.classList.toggle('setup', setup);
   if (setup) { v.innerHTML = viewWelcome(); v.dataset.view = 'welcome'; return; }
+  if (tab !== 'home' && !on(tab)) tab = 'home';
   setNav();
   v.classList.remove('enter');
   v.innerHTML = views[tab]();
@@ -1204,7 +1301,13 @@ const actions = {
     state.weights = state.weights.filter((w) => w.date !== el.dataset.date);
     await save(); closeSheet(); rerender(); toast('Weigh-in deleted');
   },
-  library: () => openSheet(librarySheet()),
+  library: () => openSheet(librarySheet(), bindSearch),
+  'pick-open': () => openSheet(pickerSheet(), bindSearch),
+  'pick-ex': (el) => addToDay(el.dataset.key),
+  'pick-new': (el) => newExercise({ name: el.dataset.name, equip: el.dataset.equip }),
+  'pick-custom': () => { const q = ($('#sheet-body [data-search]') || {}).value || ''; newExercise({ name: q.trim() }); },
+  guide: () => openSheet(guideSheet(0)),
+  'guide-step': (el) => { $('#sheet-body').innerHTML = guideSheet(Number(el.dataset.i)); },
   'new-exercise': () => openSheet(exerciseForm(), () => bindEquip($('form[data-form="exercise"]'))),
   'edit-exercise': (el) => openSheet(exerciseForm({ key: el.dataset.key, ...lib()[el.dataset.key] }), () => bindEquip($('form[data-form="exercise"]'))),
   'delete-exercise': async (el) => {
@@ -1372,10 +1475,7 @@ const forms = {
     const key = f.key.value;
     if (key === '__new') return openSheet(exerciseForm({}, gymDay()), () => bindEquip($('form[data-form="exercise"]')));
     if (!key) return toast(libList().length ? 'Pick an exercise from the list' : 'Create an exercise first');
-    const d = gymDay(), lg = state.gym.log[ui.gymDate];
-    if (!state.gym.days[d].some((i) => i.key === key)) state.gym.days[d].push({ id: uid(), key }); // weekly plan
-    if (lg && !lg.exercises.some((e) => e.key === key)) lg.exercises.push(snap(key)); // this date's record
-    await save(); rerender(); toast(`${lib()[key].name} added to ${DAY_NAME[d]}s`);
+    await addToDay(key);
   },
   'day-name': async (f) => {
     const n = f.name.value.trim();
@@ -1413,6 +1513,9 @@ const forms = {
     if (!name) return toast('Add your name to start');
     const h = num(f.height.value), kg = num(f.kg.value), gw = num(f.goalWeight.value);
     if (f.kg.value.trim() && !(kg > 25 && kg < 300)) return toast('Enter your weight in kg, like 70.5');
+    const mods = [...f.querySelectorAll('[name="mod"]:checked')].map((x) => x.value);
+    if (!mods.length) return toast('Pick at least one thing to track');
+    p.modules = Object.fromEntries(MODULES.map(([m]) => [m, mods.includes(m)]));
     p.name = name;
     p.dob = f.dob.value || null;
     p.sex = f.sex.value || null;
@@ -1424,10 +1527,14 @@ const forms = {
     p.onboarded = true;
     tab = 'home'; localStorage.setItem('tab', tab);
     await save(); render(true);
-    toast(`Welcome, ${name}`);
+    openSheet(guideSheet(0));
   },
   settings: async (f) => {
     const p = state.profile;
+    const mods = [...f.querySelectorAll('[name="mod"]:checked')].map((x) => x.value);
+    if (!mods.length) return toast('Keep at least one tab on');
+    p.modules = Object.fromEntries(MODULES.map(([m]) => [m, mods.includes(m)]));
+    if (tab !== 'home' && !on(tab)) { tab = 'home'; localStorage.setItem('tab', tab); }
     const h = num(f.height.value), gw = num(f.goalWeight.value), rk = num(f.weeklyRunKm.value);
     p.name = f.name.value.trim();
     p.dob = f.dob.value || p.dob;
@@ -1494,7 +1601,6 @@ document.addEventListener('click', (e) => {
 document.addEventListener('change', (e) => {
   if (e.target.matches('input[data-action="import"]') && e.target.files[0]) importBackup(e.target.files[0]);
   if (e.target.matches('input[data-action="import-runs"]') && e.target.files.length) importRuns([...e.target.files]);
-  if (e.target.matches('form[data-form="add-to-day"] select') && e.target.value === '__new') { e.target.value = ''; openSheet(exerciseForm({}, gymDay()), () => bindEquip($('form[data-form="exercise"]'))); }
 });
 document.addEventListener('submit', (e) => {
   const f = e.target.closest('form[data-form]');
