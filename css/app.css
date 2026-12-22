@@ -514,3 +514,19 @@ body.setup main { bottom: 0; }
 .equip-more[open] summary { margin-bottom: 8px; }
 .gym-gear { margin-top: 20px; border-top: 1px solid var(--line); padding-top: 10px; }
 .gym-gear summary { font-size: 16px; color: var(--text); }
+
+/* ---------- pace analysis ---------- */
+.chart-key { margin: 4px 0 6px; }
+.chart .pace-dot { opacity: .55; }
+.zones { width: 100%; border-collapse: collapse; margin: 4px 0 8px; }
+.zones th, .zones td { padding: 10px 0; border-top: 1px solid var(--line); vertical-align: top; }
+.zones tbody tr:first-child th, .zones tbody tr:first-child td { border-top: 0; }
+.zones th { text-align: left; font-weight: 700; }
+.zones th small { display: block; color: var(--muted); font-weight: 500; font-size: 12.5px; line-height: 1.35; margin-top: 2px; max-width: 30ch; }
+.zones td { text-align: right; font-weight: 800; font-variant-numeric: tabular-nums; white-space: nowrap; padding-left: 12px; }
+.zones td small { color: var(--muted); font-weight: 600; font-size: 12px; }
+.zones thead th { font-size: 12px; color: var(--muted); font-weight: 700; text-align: right; padding: 0 0 6px 12px; border: 0; }
+.zones.bands tbody tr:first-child th, .zones.bands tbody tr:first-child td { border-top: 1px solid var(--line); }
+.compare { list-style: none; margin: 4px 0 14px; padding: 12px 14px; background: var(--card-2); border-radius: 16px; display: grid; gap: 8px; font-size: 14.5px; line-height: 1.45; }
+.compare li { position: relative; padding-left: 16px; }
+.compare li::before { content: ""; position: absolute; left: 0; top: .6em; width: 6px; height: 6px; border-radius: 99px; background: var(--lime); }

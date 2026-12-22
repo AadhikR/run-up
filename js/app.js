@@ -1,7 +1,7 @@
 import * as C from './calc.js';
 import { loadState, saveState, persist } from './db.js';
 import * as S from './strava.js';
-import { weightChart, barChart, sparkline, routeSvg } from './charts.js';
+import { weightChart, barChart, sparkline, routeSvg, paceChart } from './charts.js';
 import { importFiles } from './importer.js';
 import { CATALOG, matches } from './exercises.js';
 
@@ -147,6 +147,8 @@ function insights() {
     if (lr && lr.ratio > 1.4) out.push({ area: 'Running', text: `Big jump in the last 7 days (${C.round(lr.acute)} km). Take a few easier days.` });
     const wk = C.weeklyKm(runs, 2);
     if (wk[0].km > 0) out.push({ area: 'Running', text: `Keep next week under ${C.round(wk[0].km * 1.1)} km.` });
+    const pa = paceAnalysis();
+    if (pa) { const pn = paceNotes(pa).filter((x) => x.icon === 'trend' || x.icon === 'heart'); pn.slice(0, 2).forEach((x) => out.push({ area: 'Running', text: x.text })); }
     const five = raceTimes()[0];
     if (five) out.push({ area: 'Running', text: `5K: ${C.fmtDuration(five.time)}${five.estimated ? ' (estimated)' : ''}${five.pct != null ? `, faster than ${five.pct}% of runners your age` : ''}.` });
   }
@@ -220,6 +222,176 @@ function runProgress() {
   out.push({ icon: 'target', text: `${C.round(total, 1)} km over ${runs.length} runs since ${C.fmtDate(runs[0].date, true)}.` });
   return out;
 }
+
+// ---------- pace analysis ----------
+const ZONES = [
+  ['easy', 'Easy', 'Most of your running. Comfortable, you can talk.'],
+  ['marathon', 'Marathon', 'Steady long efforts.'],
+  ['threshold', 'Threshold', 'Comfortably hard, about 20 minutes or tempo blocks.'],
+  ['interval', 'Interval', '3–5 minute repeats with jog recoveries.'],
+  ['rep', 'Repetition', 'Short fast repeats of 200–400 m.'],
+];
+// Which training zone a pace falls in (s/km), from the boundaries between zone paces.
+function zoneOf(pace, z) {
+  if (pace >= z.easy[0]) return 'Easy';
+  if (pace >= (z.marathon + z.threshold) / 2) return 'Marathon';
+  if (pace >= (z.threshold + z.interval) / 2) return 'Threshold';
+  if (pace >= (z.interval + z.rep) / 2) return 'Interval';
+  return 'Repetition';
+}
+const sortedRuns = () => [...state.runs].filter((r) => r.distance >= 1000 && r.movingTime > 0).sort((a, b) => (a.date + (a.time || '') < b.date + (b.time || '') ? -1 : 1));
+
+function paceAnalysis() {
+  const runs = sortedRuns(), today = C.isoDate();
+  if (!runs.length) return null;
+  const pred = racePredictions();
+  const zones = pred ? C.trainingPaces(pred.vdot) : null;
+  const out = { runs, zones, pred, notes: [] };
+  const inLast = (from, to = 0) => runs.filter((r) => C.daysBetween(r.date, today) < from && C.daysBetween(r.date, today) >= to);
+
+  // trend over the last 90 days: seconds per km gained or lost each month
+  const recent = inLast(90);
+  if (recent.length >= 4 && C.daysBetween(recent[0].date, recent[recent.length - 1].date) >= 14) {
+    const t0 = C.parseISO(recent[0].date).getTime();
+    const lr = C.linreg(recent.map((r) => ({ x: (C.parseISO(r.date).getTime() - t0) / C.DAY_MS, y: C.paceOf(r) })));
+    out.trend = { perMonth: lr.slope * 30, n: recent.length };
+  }
+  const last4 = inLast(28), prev4 = inLast(56, 28);
+  out.last4 = last4.length ? C.paceOfRuns(last4) : null;
+  out.prev4 = prev4.length ? C.paceOfRuns(prev4) : null;
+
+  // pace by distance
+  out.bands = [[1, 5, 'Under 5 km'], [5, 8, '5–8 km'], [8, 12, '8–12 km'], [12, 99, '12 km+']].map(([lo, hi, label]) => {
+    const set = runs.filter((r) => r.distance / 1000 >= lo && r.distance / 1000 < hi);
+    return set.length ? { label, n: set.length, avg: C.paceOfRuns(set), best: Math.min(...set.map(C.paceOf)) } : null;
+  }).filter(Boolean);
+
+  // easy share (last 4 weeks), against the ~80 % easy most plans use (Seiler 2010)
+  if (zones && last4.length >= 3) {
+    const easy = last4.filter((r) => C.paceOf(r) >= zones.easy[0]).length;
+    out.easyShare = { easy, n: last4.length, pct: easy / last4.length };
+  }
+
+  // consistency of your last 10 runs
+  const ten = runs.slice(-10);
+  if (ten.length >= 5) { const ps = ten.map(C.paceOf); out.spread = C.stdev(ps); }
+
+  // pacing inside runs, from km splits
+  const typed = runs.map((r) => ({ r, s: C.splitType(r) })).filter((x) => x.s);
+  if (typed.length >= 2) {
+    const c = { negative: 0, even: 0, positive: 0 };
+    typed.forEach((x) => c[x.s.type]++);
+    out.pacing = { ...c, n: typed.length, avgDiff: typed.reduce((s, x) => s + x.s.diff, 0) / typed.length };
+  }
+  let fastKm = null;
+  for (const r of runs) for (const s of C.fullSplits(r)) { const p = s.movingTime / (s.distance / 1000); if (!fastKm || p < fastKm.pace) fastKm = { pace: p, run: r }; }
+  out.fastKm = fastKm;
+
+  // hills: how much a climb slows each km, against that run's average
+  const pts = [];
+  for (const r of runs) { const avg = C.paceOf(r); for (const s of C.fullSplits(r)) if (s.elev != null) pts.push({ x: s.elev, y: s.movingTime / (s.distance / 1000) - avg }); }
+  if (pts.length >= 12 && pts.some((p) => p.x >= 8)) out.hill = C.linreg(pts).slope * 10; // s/km per 10 m climbed
+
+  // time of day
+  const byTime = (f) => runs.filter((r) => r.time && f(parseInt(r.time, 10)));
+  const am = byTime((h) => h < 12), pm = byTime((h) => h >= 15);
+  if (am.length >= 3 && pm.length >= 3) out.timeOfDay = { am: C.paceOfRuns(am), pm: C.paceOfRuns(pm), nAm: am.length, nPm: pm.length };
+
+  // fitness change: best VDOT in the last 45 days vs the 45 before
+  const best = (set) => Math.max(0, ...set.filter((r) => r.distance >= 3000).map((r) => C.vdot(r.distance, r.movingTime) || 0));
+  const vNow = best(inLast(45)), vThen = best(inLast(90, 45));
+  if (vNow && vThen) out.fitness = { now: vNow, then: vThen, t5now: raceFromVdot(vNow), t5then: raceFromVdot(vThen) };
+  return out;
+}
+// 5K time for a VDOT (searches the time that gives that VDOT).
+function raceFromVdot(v, dist = 5000) {
+  let lo = 600, hi = 7200;
+  for (let i = 0; i < 40; i++) { const mid = (lo + hi) / 2; if (C.vdot(dist, mid) > v) lo = mid; else hi = mid; }
+  return (lo + hi) / 2;
+}
+
+// Plain-language points drawn from the analysis, most useful first.
+function paceNotes(a) {
+  const n = [], f = C.fmtPace;
+  if (a.trend) {
+    const s = Math.round(Math.abs(a.trend.perMonth));
+    n.push({ icon: 'trend', text: s < 3 ? `Your pace has held steady over the last 90 days (${a.trend.n} runs).`
+      : a.trend.perMonth < 0 ? `Getting faster: about ${s} s/km quicker each month over the last 90 days.`
+        : `About ${s} s/km slower each month over the last 90 days. Tiredness, heat or more easy running can all do this.` });
+  }
+  if (a.last4 && a.prev4) {
+    const d = Math.round(a.prev4 - a.last4);
+    n.push({ icon: 'clock', text: `Last 4 weeks: ${f(a.last4)}/km on average, ${Math.abs(d) < 2 ? 'the same as' : d > 0 ? `${d} s/km faster than` : `${-d} s/km slower than`} the 4 weeks before.` });
+  }
+  if (a.fitness && Math.abs(a.fitness.now - a.fitness.then) >= 0.5) {
+    const up = a.fitness.now > a.fitness.then;
+    n.push({ icon: 'bolt', text: `Fitness ${up ? 'up' : 'down'}: your best recent runs point to a ${C.fmtDuration(a.fitness.t5now)} 5K, ${up ? 'down' : 'up'} from ${C.fmtDuration(a.fitness.t5then)} six weeks earlier.` });
+  }
+  if (a.easyShare) {
+    const p = Math.round(a.easyShare.pct * 100);
+    n.push({ icon: 'heart', text: p >= 70 ? `${p}% of your runs in the last 4 weeks were at easy pace. That's the balance most plans aim for (about 80%).`
+      : `Only ${a.easyShare.easy} of your ${a.easyShare.n} runs in the last 4 weeks were at easy pace (slower than ${f(a.zones.easy[0])}/km). Most plans keep about 80% easy, so you have the energy to run your hard days properly.` });
+  }
+  if (a.pacing) {
+    const { negative, even, positive, n: tot } = a.pacing;
+    n.push({ icon: 'run', text: positive > tot / 2 ? `You tend to slow down: ${positive} of ${tot} runs had a slower second half (by ${Math.round(a.pacing.avgDiff * 100)}% on average). Starting a little slower usually gives a faster finish.`
+      : negative >= tot / 2 ? `Good pacing: ${negative} of ${tot} runs had a faster second half (negative splits).`
+        : `Even pacing: ${even + negative} of ${tot} runs held their pace or finished faster.` });
+  }
+  if (a.spread != null) {
+    const s = Math.round(a.spread);
+    n.push({ icon: 'target', text: s <= 12 ? `Your last 10 runs were all within about ${s} s/km of each other. Mixing in some easier and some faster days builds fitness better than one pace.` : `Your pace varies by about ${s} s/km across your last 10 runs, so you're mixing easy and hard days.` });
+  }
+  if (a.hill != null && a.hill > 0) n.push({ icon: 'mountain', text: `Hills cost you about ${Math.round(a.hill)} s/km for every 10 m climbed in a km.` });
+  if (a.timeOfDay) {
+    const d = Math.round(a.timeOfDay.am - a.timeOfDay.pm);
+    if (Math.abs(d) >= 5) n.push({ icon: 'clock', text: `You run ${Math.abs(d)} s/km faster in the ${d > 0 ? 'afternoon and evening' : 'morning'} (${f(Math.min(a.timeOfDay.am, a.timeOfDay.pm))}/km vs ${f(Math.max(a.timeOfDay.am, a.timeOfDay.pm))}/km).` });
+  }
+  if (a.fastKm) n.push({ icon: 'bolt', text: `Fastest single km: ${f(a.fastKm.pace)} on ${C.fmtDate(a.fastKm.run.date)}.` });
+  return n;
+}
+
+function paceSection(a) {
+  if (!a) return '';
+  const notes = paceNotes(a), f = C.fmtPace;
+  return `<section class="card">
+    <div class="card-head"><h2>Pace</h2><span class="aside">${a.last4 ? `${f(a.last4)}/km last 4 weeks` : ''}</span></div>
+    <div id="pace-chart" class="chart"></div>
+    <p class="fine chart-key">Each dot is a run; higher is faster. The line is your trend.</p>
+    ${notes.length ? `<ul class="insights">${notes.map((i) => `<li><span class="ins-ic">${icon(i.icon)}</span><div><p>${esc(i.text)}</p></div></li>`).join('')}</ul>` : ''}
+  </section>
+  ${a.zones ? `<section class="card">
+    <div class="card-head"><h2>Your training paces</h2></div>
+    <table class="zones"><tbody>${ZONES.map(([k, l, d]) => `<tr><th>${l}<small>${d}</small></th><td>${k === 'easy' ? `${f(a.zones.easy[0])}–${f(a.zones.easy[1])}` : f(a.zones[k])}<small>/km</small></td></tr>`).join('')}</tbody></table>
+    <p class="fine">From your ${C.round(a.pred.from.distance / 1000, 2)} km on ${C.fmtDate(a.pred.from.date)} (VDOT ${C.round(a.pred.vdot, 1)}, Daniels' Running Formula). They update as you get faster.</p>
+  </section>` : ''}
+  ${a.bands.length > 1 ? `<section class="card">
+    <div class="card-head"><h2>Pace by distance</h2></div>
+    <table class="zones bands"><thead><tr><th></th><th>Average</th><th>Best</th></tr></thead><tbody>${a.bands.map((b) => `<tr><th>${b.label}<small>${b.n} run${b.n === 1 ? '' : 's'}</small></th><td>${f(b.avg)}</td><td>${f(b.best)}</td></tr>`).join('')}</tbody></table>
+  </section>` : ''}`;
+}
+
+// How one run compares with the rest.
+function runCompare(r) {
+  const a = paceAnalysis(), pace = C.paceOf(r), out = [];
+  if (!a) return '';
+  const similar = a.runs.filter((x) => x.id !== r.id && Math.abs(x.distance - r.distance) <= Math.max(1500, r.distance * 0.25));
+  if (similar.length >= 2) {
+    const avg = C.paceOfRuns(similar), d = Math.round(avg - pace);
+    const rank = [...similar, r].sort((x, y) => C.paceOf(x) - C.paceOf(y)).findIndex((x) => x.id === r.id) + 1;
+    out.push(`${Math.abs(d) < 3 ? 'About your usual pace' : d > 0 ? `${d} s/km faster than usual` : `${-d} s/km slower than usual`} for runs this long (${f2(avg)}/km over ${similar.length}). ${rank === 1 ? 'Your fastest at this distance.' : `Number ${rank} of ${similar.length + 1}.`}`);
+  }
+  if (a.zones) out.push(`${zoneOf(pace, a.zones)} pace for you.`);
+  const st = C.splitType(r);
+  if (st) out.push(st.type === 'negative' ? `Negative split: second half ${Math.round(-st.diff * 100)}% faster.` : st.type === 'positive' ? `Second half ${Math.round(st.diff * 100)}% slower than the first.` : 'Even pacing from start to finish.');
+  const sp = C.fullSplits(r);
+  if (sp.length >= 2) {
+    const ps = sp.map((s) => s.movingTime / (s.distance / 1000)), i = ps.indexOf(Math.min(...ps));
+    out.push(`Fastest km: km ${i + 1} at ${f2(ps[i])}/km. Slowest: ${f2(Math.max(...ps))}/km.`);
+  }
+  return out.length ? `<ul class="compare">${out.map((t) => `<li>${esc(t)}</li>`).join('')}</ul>` : '';
+}
+const f2 = (p) => C.fmtPace(p);
 
 // ---------- views ----------
 const header = (title, right = '') => `<header class="top"><h1>${title}</h1><div class="top-actions">${right}</div></header>`;
@@ -297,6 +469,7 @@ function viewRun() {
   const cur = weeks[weeks.length - 1], prev = weeks[weeks.length - 2];
   const times = raceTimes();
   const progress = runProgress();
+  const pa = paceAnalysis();
   const connected = !!s.refresh;
   const actions = `<button class="btn ghost" data-action="import-open">${icon('down')}Import</button><button class="btn" data-action="add-run">${icon('plus')}Add</button>`;
 
@@ -326,6 +499,7 @@ function viewRun() {
     ${times[0].pct != null ? `<div class="tile">${icon('bolt')}<span class="tile-lab">Your level</span><span class="tile-num lvl">${C.levelName(times[0].pct)}</span><span class="tile-sub">from your 5K</span></div>` : ''}
   </div>
   ${age() != null && state.profile.sex ? `<p class="caption">Compared with ${state.profile.sex === 'female' ? 'women' : 'men'} aged ${age()} (Running Level).</p>` : ''}` : ''}
+  ${paceSection(pa)}
   ${progress.length ? `<section class="card">
     <div class="card-head"><h2>Your progress</h2></div>
     <ul class="insights">${progress.map((i) => `<li><span class="ins-ic">${icon(i.icon)}</span><div><p>${esc(i.text)}</p></div></li>`).join('')}</ul>
@@ -336,6 +510,8 @@ function viewRun() {
   </section>`;
 }
 function afterRun() {
+  const pc = $('#pace-chart');
+  if (pc) paceChart(pc, sortedRuns().filter((r) => C.daysBetween(r.date, C.isoDate()) < 180).map((r) => ({ date: r.date, pace: C.paceOf(r) })));
   const weeks = C.weeklyKm(state.runs, 12);
   barChart($('#km-chart'), weeks.map((w, i) => { const d = C.parseISO(w.week); return { label: `${d.getDate()}/${d.getMonth() + 1}`, value: w.km, current: i === weeks.length - 1 }; }), { unit: 'km', goal: state.profile.weeklyRunKm });
 }
@@ -379,6 +555,7 @@ function runDetail(r) {
     <div><b>${C.fmtPace(C.paceOf(r))}</b><span>per km</span></div>
     ${r.avgHr ? `<div><b>${Math.round(r.avgHr)}</b><span>avg bpm</span></div>` : `<div><b>${Math.round(r.elev || 0)}</b><span>m climb</span></div>`}
   </div>
+  ${runCompare(r)}
   <div class="compensate">${icon('food')}<div><b>${n0(cal.net)} kcal</b><span>to eat back, ${n0(cal.gross)} burned</span></div></div>
   ${r.polyline ? `<div id="map" class="map"></div>` : ''}
   ${splits.length ? `<h3>Splits</h3><table class="splits"><thead><tr><th>km</th><th>Pace</th><th>Climb</th>${splits.some((s) => s.hr) ? '<th>bpm</th>' : ''}</tr></thead><tbody>

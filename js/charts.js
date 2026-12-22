@@ -103,3 +103,31 @@ export function routeSvg(points) {
   const d = points.map((p, i) => `${i ? 'L' : 'M'}${(ox + (p[1] - lo0) * k * sc).toFixed(1)},${(oy + (la1 - p[0]) * sc).toFixed(1)}`).join('');
   return `<svg class="route-svg" viewBox="0 0 ${S} ${S}" role="img" aria-label="Route shape"><path d="${d}"/></svg>`;
 }
+
+// Pace per run over time (faster is higher), with a straight trend line.
+// points: [{ date, pace }] oldest first, pace in s/km.
+export function paceChart(el, points) {
+  if (points.length < 2) { el.innerHTML = ''; return; }
+  const W = Math.max(280, el.clientWidth || 340), H = 170;
+  const m = { t: 10, r: 8, b: 22, l: 40 };
+  const t0 = parseISO(points[0].date).getTime(), t1 = parseISO(points[points.length - 1].date).getTime();
+  const xs = points.map((p) => (parseISO(p.date).getTime() - t0) / 86400000), span = Math.max(1, (t1 - t0) / 86400000);
+  const ps = points.map((p) => p.pace);
+  let lo = Math.min(...ps), hi = Math.max(...ps);
+  const pad = Math.max(10, (hi - lo) * 0.12); lo -= pad; hi += pad;
+  const X = (d) => m.l + (d / span) * (W - m.l - m.r);
+  const Y = (p) => m.t + ((p - lo) / (hi - lo)) * (H - m.t - m.b); // faster (smaller) at the top
+  const step = [10, 15, 20, 30, 60, 120].find((s) => (hi - lo) / s <= 4) || 120;
+  const ticks = [];
+  for (let v = Math.ceil(lo / step) * step; v <= hi; v += step) ticks.push(v);
+  const mmss = (s) => `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, '0')}`;
+  const grid = ticks.map((v) => `<line x1="${m.l}" x2="${W - m.r}" y1="${Y(v)}" y2="${Y(v)}" class="grid"/><text x="${m.l - 6}" y="${Y(v) + 4}" class="axis" text-anchor="end">${mmss(v)}</text>`).join('');
+  // least-squares trend
+  const n = xs.length, sx = xs.reduce((a, b) => a + b, 0), sy = ps.reduce((a, b) => a + b, 0);
+  const sxx = xs.reduce((a, b) => a + b * b, 0), sxy = xs.reduce((a, x, i) => a + x * ps[i], 0);
+  const den = n * sxx - sx * sx, slope = den ? (n * sxy - sx * sy) / den : 0, icpt = (sy - slope * sx) / n;
+  const trend = `<line x1="${X(0)}" y1="${Y(icpt)}" x2="${X(span)}" y2="${Y(icpt + slope * span)}" class="avg-line"/>`;
+  const dots = points.map((p, i) => `<circle cx="${X(xs[i])}" cy="${Y(p.pace)}" r="4" class="dot pace-dot"><title>${esc(fmtDate(p.date))}: ${mmss(p.pace)}/km</title></circle>`).join('');
+  const labs = [0, span].map((d, i) => `<text x="${X(d)}" y="${H - 6}" class="axis" text-anchor="${i ? 'end' : 'start'}">${esc(fmtDate(points[i ? points.length - 1 : 0].date))}</text>`).join('');
+  el.innerHTML = `<svg viewBox="0 0 ${W} ${H}" width="100%" height="${H}" role="img" aria-label="Pace per run over time">${grid}${dots}${trend}${labs}</svg>`;
+}

@@ -348,3 +348,29 @@ export function runPercentile(dist, seconds, age, sex = 'male') {
 export function levelName(pct) {
   return pct >= 95 ? 'Elite' : pct >= 80 ? 'Advanced' : pct >= 50 ? 'Intermediate' : pct >= 20 ? 'Novice' : pct >= 5 ? 'Beginner' : 'Starting out';
 }
+
+// ---------- pace analysis ----------
+// Running speed (m/min) at a given oxygen cost, the inverse of Daniels & Gilbert's VO2 equation.
+export function velAtVo2(vo2) {
+  const a = 0.000104, b = 0.182258, c = -4.6 - vo2;
+  return (-b + Math.sqrt(b * b - 4 * a * c)) / (2 * a);
+}
+// Training paces in s/km from a VDOT, at the intensities in Daniels' Running Formula:
+// easy 59–74 %, marathon ~80 %, threshold ~88 %, interval ~98 %, repetition ~105 % of VO2max.
+export function trainingPaces(v) {
+  const p = (f) => 60000 / velAtVo2(v * f);
+  return { easy: [p(0.74), p(0.62)], marathon: p(0.8), threshold: p(0.88), interval: p(0.975), rep: p(1.05) };
+}
+// Average pace of a set of runs, weighted by distance (s/km).
+export const paceOfRuns = (runs) => { const d = runs.reduce((s, r) => s + r.distance, 0); return d ? runs.reduce((s, r) => s + r.movingTime, 0) / (d / 1000) : 0; };
+// Whole-km splits only (the last partial km is dropped).
+export const fullSplits = (r) => (r.splits || []).filter((s) => s.distance >= 950 && s.movingTime > 0);
+// Negative split = second half faster than the first by more than 2 %.
+export function splitType(r) {
+  const sp = fullSplits(r);
+  if (sp.length < 3) return null;
+  const h = Math.floor(sp.length / 2), pace = (a) => a.reduce((s, x) => s + x.movingTime, 0) / (a.reduce((s, x) => s + x.distance, 0) / 1000);
+  const first = pace(sp.slice(0, h)), second = pace(sp.slice(-h)), diff = (second - first) / first;
+  return { type: diff < -0.02 ? 'negative' : diff > 0.02 ? 'positive' : 'even', diff, first, second };
+}
+export const stdev = (xs) => { const m = xs.reduce((a, b) => a + b, 0) / xs.length; return Math.sqrt(xs.reduce((a, b) => a + (b - m) ** 2, 0) / xs.length); };
