@@ -445,7 +445,7 @@ function viewHome() {
 
   <div class="tiles" style="grid-template-columns:repeat(${MODULES.filter(([m]) => on(m)).length}, 1fr)">
     ${on('run') ? `<button class="tile" data-tab="run">${icon('run')}<span class="tile-lab">Running</span><span class="tile-num">${C.round(wk.km, 1)}<small>km</small></span><span class="tile-sub">${p.weeklyRunKm ? `of ${p.weeklyRunKm} km last week` : `last week, ${wk.count} run${wk.count === 1 ? '' : 's'}`}</span></button>` : ''}
-    ${on('gym') ? `<button class="tile" data-tab="gym">${icon('gym')}<span class="tile-lab">Gym</span><span class="tile-num">${gymThisWeek}</span><span class="tile-sub">sessions</span></button>` : ''}
+    ${on('gym') ? `<button class="tile" data-tab="gym">${icon('gym')}<span class="tile-lab">Gym</span><span class="tile-num">${gymThisWeek}</span><span class="tile-sub">session${gymThisWeek === 1 ? '' : 's'} this week</span></button>` : ''}
     ${on('weight') ? `<button class="tile" data-tab="weight">${icon('scale')}<span class="tile-lab">Weekly avg</span><span class="tile-num">${weekDelta()}</span><span class="tile-sub">vs last week</span></button>` : ''}
   </div>
 

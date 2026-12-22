@@ -64,7 +64,7 @@ export function parseDuration(str) {
   return parts[0] * 3600 + parts[1] * 60 + parts[2];
 }
 export const round = (n, dp = 1) => Math.round(n * 10 ** dp) / 10 ** dp;
-export const signed = (n, dp = 1) => (n > 0 ? '+' : n < 0 ? '−' : '±') + Math.abs(round(n, dp)).toFixed(dp);
+export const signed = (n, dp = 1) => { const r = round(n, dp); return (r > 0 ? '+' : r < 0 ? '−' : '±') + Math.abs(r).toFixed(dp); };
 
 // ---------- energy ----------
 // Mifflin-St Jeor (1990) resting metabolic rate.
