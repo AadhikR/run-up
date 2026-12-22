@@ -18,7 +18,7 @@ const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 
 
 let state;
 let tab = localStorage.getItem('tab') || 'home';
-const ui = { gymDate: C.isoDate(), weightRange: 'all' };
+const ui = { gymDate: C.isoDate(), weightRange: 'all', pick: '' };
 
 function defaultState() {
   return {
@@ -93,6 +93,9 @@ const ICONS = {
   mountain: '<path d="M3 20 9.5 9l4 6 2.5-4L21 20z"/>',
   back: '<path d="m15 5-7 7 7 7"/>',
   fwd: '<path d="m9 5 7 7-7 7"/>',
+  copy: '<rect x="8" y="8" width="12" height="12" rx="3"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/>',
+  moon: '<path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/>',
+  cal: '<rect x="3" y="5" width="18" height="16" rx="3"/><path d="M3 10h18M8 3v4M16 3v4"/>',
   pencil: '<path d="M4 20h4L19 9l-4-4L4 16z"/><path d="m14 6 4 4"/>',
 };
 const icon = (n) => `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true">${ICONS[n]}</svg>`;
@@ -228,7 +231,7 @@ function viewHome() {
   const t = C.weightTrend(w);
   const gp = goalProgress();
   const e = energy();
-  const wk = C.weeklyKm(state.runs, 1)[0];
+  const wk = C.weeklyKm(state.runs, 2)[0]; // last week: Strava archives run about a week behind
   const ws = C.weekStart(today);
   const logs = state.gym.log || {};
   const doneDates = Object.keys(logs).filter((dt) => logs[dt].finished);
@@ -269,7 +272,7 @@ function viewHome() {
   </section>` : ''}
 
   <div class="tiles" style="grid-template-columns:repeat(${MODULES.filter(([m]) => on(m)).length}, 1fr)">
-    ${on('run') ? `<button class="tile" data-tab="run">${icon('run')}<span class="tile-lab">Running</span><span class="tile-num">${C.round(wk.km, 1)}<small>km</small></span><span class="tile-sub">${p.weeklyRunKm ? `of ${p.weeklyRunKm} km` : `${wk.count} run${wk.count === 1 ? '' : 's'}`}</span></button>` : ''}
+    ${on('run') ? `<button class="tile" data-tab="run">${icon('run')}<span class="tile-lab">Running</span><span class="tile-num">${C.round(wk.km, 1)}<small>km</small></span><span class="tile-sub">${p.weeklyRunKm ? `of ${p.weeklyRunKm} km last week` : `last week, ${wk.count} run${wk.count === 1 ? '' : 's'}`}</span></button>` : ''}
     ${on('gym') ? `<button class="tile" data-tab="gym">${icon('gym')}<span class="tile-lab">Gym</span><span class="tile-num">${gymThisWeek}</span><span class="tile-sub">sessions</span></button>` : ''}
     ${on('weight') ? `<button class="tile" data-tab="weight">${icon('scale')}<span class="tile-lab">Weekly avg</span><span class="tile-num">${weekDelta()}</span><span class="tile-sub">vs last week</span></button>` : ''}
   </div>
@@ -311,6 +314,7 @@ function viewRun() {
   }
 
   return `${header('Running', actions)}
+  ${state.runs.some((r) => r.source !== 'manual') ? '<p class="caption run-note">Strava archives can only be downloaded about once a week, so imported runs may be up to a week behind.</p>' : ''}
   ${connected ? `<p class="status">Strava connected. <button class="link" data-action="sync">Sync now</button></p>`
     : runs.length ? '' : `<button class="prompt" data-action="import-open">${icon('down')}Import your runs from Strava</button>`}
   <section class="card">
@@ -585,6 +589,10 @@ function migrateGym(g) {
   g.skips = g.skips || {}; // { 'YYYY-MM-DD': [exercise keys not done that day] }
   g.plates = g.plates && g.plates.length ? g.plates : [...DEFAULT_PLATES];
   if (g.bar == null) g.bar = 20;
+  if (!g.rest) { // gym.rest[day] = true: a rest day in the usual week
+    g.rest = {};
+    for (const d of DAYS) if (/^rest/i.test(g.dayNames[d] || '') && !(g.days[d] || []).length) g.rest[d] = true;
+  }
   for (const [k, h] of Object.entries(g.history || {})) {
     const last = h.entries[h.entries.length - 1];
     if (last && !g.library[k]) g.library[k] = { name: h.name, weight: last.weight, sets: last.sets, reps: last.reps };
@@ -621,35 +629,54 @@ function migrateGym(g) {
 const weekdayOf = (date) => DAYS[(C.parseISO(date).getDay() + 6) % 7];
 const gymDay = () => weekdayOf(ui.gymDate);
 const snap = (key) => { const x = lib()[key]; return { key, name: x.name, weight: x.weight, sets: x.sets, reps: x.reps, done: true }; };
-// A date's plan is its weekday's plan, which repeats every week.
-const planFor = (date) => state.gym.days[weekdayOf(date)].filter((i) => lib()[i.key]).map((i) => snap(i.key));
+// A date's plan is its weekday's schedule, which repeats every week.
+const schedRest = (d) => !!state.gym.rest[d];
+const schedKeys = (d) => state.gym.days[d].filter((i) => lib()[i.key]).map((i) => i.key);
+const planFor = (date) => (schedRest(weekdayOf(date)) ? [] : schedKeys(weekdayOf(date)).map(snap));
+const isRest = (date) => { const lg = state.gym.log[date]; return lg ? !!lg.rest : schedRest(weekdayOf(date)); };
+// Unfinished days from today on show your current weights; logged days keep theirs.
+const live = (e) => { const x = lib()[e.key]; return x ? { ...e, weight: x.weight, sets: x.sets, reps: x.reps } : e; };
+function rowsFor(date) {
+  const lg = state.gym.log[date];
+  if (!lg) return planFor(date);
+  return lg.finished || date < C.isoDate() ? lg.exercises : lg.exercises.map(live);
+}
 // A date gets its own record (a copy of the plan, at that day's weights) the first time you log anything for it.
 function ensureLog(date) {
   if (!state.gym.log[date]) state.gym.log[date] = { exercises: planFor(date), finished: false };
   return state.gym.log[date];
 }
-// A record that's not finished and has nothing skipped is the same as the plan, so drop it.
+// A record that's not finished, not changed by hand and has nothing skipped is the same as the plan, so drop it.
 function tidyDay(date) {
   const lg = state.gym.log[date];
-  if (lg && !lg.finished && lg.exercises.every((e) => e.done)) delete state.gym.log[date];
+  if (lg && !lg.finished && !lg.custom && !lg.rest && lg.exercises.every((e) => e.done)) delete state.gym.log[date];
 }
 
 function viewGym() {
   const today = C.isoDate(), date = ui.gymDate, day = weekdayOf(date);
   const ws = C.weekStart(date), thisWeek = ws === C.weekStart(today);
   const log = state.gym.log[date];
-  const rows = log ? log.exercises : planFor(date);
+  const rest = isRest(date);
+  const rows = rest ? [] : rowsFor(date);
   const isToday = date === today, past = date < today, canLog = date <= today;
   const doneCount = rows.filter((r) => r.done).length;
   const lifts = liftSummaries();
-  const dayName = state.gym.dayNames[day];
+  const dayName = schedRest(day) ? 'Rest' : state.gym.dayNames[day];
   const chips = DAYS.map((d, i) => {
-    const dt = C.addDays(ws, i), lg = state.gym.log[dt];
-    const mark = lg ? (lg.finished ? 'fin' : lg.exercises.some((e) => !e.done) ? 'miss' : 'has') : state.gym.days[d].length ? 'has' : '';
-    return `<button data-action="gym-date" data-date="${dt}" aria-pressed="${dt === date}" aria-label="${C.fmtDay(dt)}${state.gym.dayNames[d] ? `, ${esc(state.gym.dayNames[d])}` : ''}${lg && lg.finished ? ', logged' : ''}" class="${mark}${dt === today ? ' is-today' : ''}">${DAY_NAME[d][0]}<small>${C.parseISO(dt).getDate()}</small></button>`;
+    const dt = C.addDays(ws, i), lg = state.gym.log[dt], r = isRest(dt);
+    const mark = r ? 'rest' : lg ? (lg.finished ? 'fin' : lg.exercises.some((e) => !e.done) ? 'miss' : lg.exercises.length ? 'has' : '') : schedKeys(d).length ? 'has' : '';
+    const label = r ? 'Rest' : state.gym.dayNames[d] || '';
+    return `<button data-action="gym-date" data-date="${dt}" aria-pressed="${dt === date}" aria-label="${C.fmtDay(dt)}${label ? `, ${esc(label)}` : ''}${lg && lg.finished ? ', logged' : ''}" class="${mark}${dt === today ? ' is-today' : ''}">${DAY_NAME[d][0]}<small>${C.parseISO(dt).getDate()}</small><em>${esc(label)}</em></button>`;
   }).join('');
-  const status = log ? (log.finished ? 'Logged' : 'In progress') : past ? 'Not logged' : isToday ? 'Planned' : 'Planned';
-  return `${header('Gym', `<button class="btn ghost" data-action="library">${icon('gym')}My exercises</button>`)}
+  const finished = !!(log && log.finished);
+  const changed = !!(log && log.custom && !finished);
+  const status = rest ? 'Rest day' : finished ? 'Logged' : log && canLog && (log.custom || log.exercises.some((e) => !e.done)) ? 'In progress' : past ? 'Not logged' : 'Planned';
+  const tools = finished && !rows.length ? '' : `<div class="day-tools pad">
+      ${rows.length ? `<button class="chip-btn" data-action="copy-open" data-date="${date}">${icon('copy')}Copy to…</button>` : ''}
+      ${!finished ? `<button class="chip-btn" data-action="copy-from-open" data-date="${date}">${icon('down')}Copy a past day</button>` : ''}
+      ${!finished ? (rest ? `<button class="chip-btn" data-action="train-day" data-date="${date}">${icon('gym')}Train this day</button>` : `<button class="chip-btn" data-action="rest-day" data-date="${date}">${icon('moon')}Rest day</button>`) : ''}
+    </div>`;
+  return `${header('Gym', `<button class="btn ghost" data-action="schedule">${icon('cal')}Schedule</button><button class="btn ghost" data-action="library">${icon('gym')}Exercises</button>`)}
   <div class="week-nav">
     <button class="icon-btn sm" data-action="gym-week" data-dir="-1" aria-label="Previous week">${icon('back')}</button>
     <span>${thisWeek ? 'This week' : `${C.fmtDate(ws)} – ${C.fmtDate(C.addDays(ws, 6))}`}</span>
@@ -660,20 +687,23 @@ function viewGym() {
   <section class="card flush">
     <div class="card-head pad">
       <div><h2>${DAY_NAME[day]} <span class="date-sub">${C.fmtDate(date)}</span>${isToday ? ' <span class="today-tag">Today</span>' : ''}</h2>
-        <button class="day-name${dayName ? '' : ' empty-name'}" data-action="name-day">${dayName ? esc(dayName) : 'Name this day'}${icon('pencil')}</button></div>
-      <span class="aside${log && log.finished ? ' lime' : ''}">${status}</span>
+        <button class="day-name${dayName ? '' : ' empty-name'}" data-action="name-day">${dayName ? `${esc(dayName)} on your schedule` : `Plan ${DAY_NAME[day]}s`}${icon('pencil')}</button></div>
+      <span class="aside${finished ? ' lime' : ''}">${status}</span>
     </div>
-    ${rows.length ? `<ul class="exercises">${rows.map((r) => { const x = lib()[r.key], off = !r.done; return `<li class="ex${off ? ' off' : ''}">
+    ${rest ? `<div class="rest-card pad">${icon('moon')}<div><b>Rest day</b><p>${log && log.rest ? `Set for ${C.fmtDate(date)} only.` : `${DAY_NAME[day]}s are rest days on your schedule.`}</p></div></div>`
+    : rows.length ? `<ul class="exercises">${rows.map((r) => { const x = lib()[r.key], off = !r.done; return `<li class="ex${off ? ' off' : ''}">
       <button class="ex-main" data-action="ex-history" data-key="${esc(r.key)}" data-date="${date}"><span class="ex-name">${esc(r.name)}</span><span class="ex-meta">${off ? "Didn't do" : `${r.sets} × ${r.reps}${!past && x && plateText(x) ? `, ${esc(plateText(x))}` : ''}`}</span></button>
       <span class="ex-w">${kgs(r.weight)}<small>kg</small></span>
-      ${canLog && !(log && log.finished) ? `<button class="skip-btn${off ? ' on' : ''}" data-action="skip-ex" data-key="${esc(r.key)}" data-date="${date}" aria-pressed="${off}" aria-label="${off ? `Undo: mark ${esc(r.name)} as done` : `Mark ${esc(r.name)} as not done`}">${off ? 'Undo' : "Didn't do"}</button>` : ''}
+      ${canLog && !finished ? `<button class="skip-btn${off ? ' on' : ''}" data-action="skip-ex" data-key="${esc(r.key)}" data-date="${date}" aria-pressed="${off}" aria-label="${off ? `Undo: mark ${esc(r.name)} as done` : `Mark ${esc(r.name)} as not done`}">${off ? 'Undo' : "Didn't do"}</button>` : ''}
       ${!past && x ? `<button class="inc-btn" data-action="increase" data-key="${esc(r.key)}" aria-label="Record an increase for ${esc(r.name)}">${icon('plus')}</button>` : ''}
-    </li>`; }).join('')}</ul>` : `<p class="empty pad">${log ? 'Nothing logged for this day.' : `Nothing planned for ${DAY_NAME[day]}s.`}</p>`}
-    <div class="add-day pad"><button class="btn ghost wide-add" data-action="pick-open">${icon('plus')}Add exercise to ${DAY_NAME[day]}s</button></div>
-    ${rows.length && canLog ? `<div class="ex-actions">${log && log.finished
+    </li>`; }).join('')}</ul>` : `<p class="empty pad">${log ? 'Nothing on this day.' : `Nothing on your schedule for ${DAY_NAME[day]}s.`}</p>`}
+    ${!rest && !finished ? `<div class="add-day pad"><button class="btn ghost wide-add" data-action="pick-open" data-date="${date}">${icon('plus')}Add exercise to this day</button></div>` : ''}
+    ${changed ? `<p class="fine pad plan-note">Changed for ${C.fmtDate(date)} only. <button class="link" data-action="reset-day" data-date="${date}">Go back to the schedule</button></p>` : ''}
+    ${rows.length && canLog ? `<div class="ex-actions">${finished
       ? `<div class="session-state">${icon('check')}${isToday ? 'Workout done' : 'Logged'}${doneCount < rows.length ? `, ${doneCount} of ${rows.length}` : ''}<button class="link" data-action="undo-session" data-date="${date}">Undo</button></div>`
       : `<button class="btn wide" data-action="workout-done" data-date="${date}">${icon('check')}${isToday ? 'Finish workout' : `Log ${DAY_NAME[day]} ${C.fmtDate(date)}`}${doneCount < rows.length ? ` (${doneCount} of ${rows.length})` : ''}</button>`}</div>`
-      : !canLog && rows.length ? `<p class="fine pad plan-note">Planned. Whatever is on ${DAY_NAME[day]} repeats every week.</p>` : ''}
+      : !canLog && rows.length && !changed ? `<p class="fine pad plan-note">From your schedule. Changes here only affect ${C.fmtDate(date)}.</p>` : ''}
+    ${tools}
   </section>
   <section class="card flush">
     <div class="card-head pad"><h2>Progress</h2><span class="aside">since baseline</span></div>
@@ -683,6 +713,81 @@ function viewGym() {
       <span class="lift-diff ${l.diff > 0 ? 'up' : l.diff < 0 ? 'down' : ''}">${C.signed(l.diff, 1)}<small>${l.base.weight ? `${l.diff >= 0 ? '+' : '−'}${Math.abs(Math.round(l.pct * 100))} %` : 'kg'}</small></span>
     </button></li>`).join('')}</ul>` : `<p class="empty pad">Add exercises to start tracking.</p>`}
   </section>`;
+}
+
+// ----- weekly schedule: each date starts from its weekday here -----
+function scheduleSheet() {
+  return `<h2 id="sheet-title">Schedule</h2>
+  <p class="muted">Your usual week. Each date on the calendar starts from its weekday here, and it repeats every week. Changes you make on a single date don't change the schedule.</p>
+  <ul class="lib-list">${DAYS.map((d) => { const r = schedRest(d), keys = schedKeys(d); return `<li><button class="lib-row" data-action="sched-day" data-day="${d}">
+    <span>${DAY_NAME[d]}<small>${r ? 'Rest day' : keys.length ? esc(keys.map((k) => lib()[k].name).join(', ')) : 'Nothing yet'}</small></span><b>${r ? 'Rest' : esc(state.gym.dayNames[d] || '')}</b></button></li>`; }).join('')}</ul>`;
+}
+function schedDaySheet(d) {
+  const r = schedRest(d), keys = schedKeys(d);
+  return `<button class="link back-link" data-action="schedule">${icon('back')}Schedule</button>
+  <h2 id="sheet-title">${DAY_NAME[d]}s</h2>
+  <div class="seg seg2" role="group" aria-label="Type of day">
+    <button type="button" data-action="sched-rest" data-day="${d}" data-rest="0" aria-pressed="${!r}">Training</button>
+    <button type="button" data-action="sched-rest" data-day="${d}" data-rest="1" aria-pressed="${r}">Rest day</button>
+  </div>
+  ${r ? `<p class="muted">Nothing is planned on ${DAY_NAME[d]}s. You can still add exercises to a single date from the calendar.</p>` : `
+  <form data-form="day-name" class="form">
+    <input type="hidden" name="day" value="${d}">
+    <label>What you train<input name="name" maxlength="30" placeholder="Push, Legs, Back & biceps…" value="${esc(state.gym.dayNames[d] || '')}" autocomplete="off"></label>
+    <div class="quick">${['Push', 'Pull', 'Legs', 'Upper', 'Lower', 'Full body', 'Cardio'].map((n) => `<button type="button" class="plate" data-name="${n}">${n}</button>`).join('')}</div>
+    <button class="btn ghost" type="submit">Save name</button>
+  </form>
+  <h3>Exercises</h3>
+  ${keys.length ? `<ul class="lib-list">${keys.map((k) => `<li class="sched-ex"><span>${esc(lib()[k].name)}<small>${kgs(lib()[k].weight)} kg, ${lib()[k].sets} × ${lib()[k].reps}</small></span><button class="icon-btn sm" data-action="sched-rm" data-day="${d}" data-key="${esc(k)}" aria-label="Remove ${esc(lib()[k].name)} from ${DAY_NAME[d]}s">${icon('x')}</button></li>`).join('')}</ul>` : `<p class="empty">No exercises on ${DAY_NAME[d]}s yet.</p>`}
+  <button class="btn wide" data-action="pick-open" data-sched="${d}">${icon('plus')}Add exercise</button>`}`;
+}
+
+// ----- copy a workout from one date to another -----
+function copySheet(date) {
+  const rows = rowsFor(date), today = C.isoDate();
+  const to = date === today ? C.addDays(today, 1) : today;
+  const quick = [[today, 'Today'], [C.addDays(today, 1), 'Tomorrow'], [C.addDays(date, 7), `Next ${DAY_NAME[weekdayOf(date)]}`]]
+    .filter(([d], i, a) => d !== date && a.findIndex((x) => x[0] === d) === i);
+  return `<h2 id="sheet-title">Copy ${C.fmtDay(date)}</h2>
+  <p class="muted">${esc(rows.map((r) => r.name).join(', '))}</p>
+  <form data-form="copy" class="form">
+    <input type="hidden" name="from" value="${date}">
+    <label>Copy to<input type="date" name="to" value="${to}" required></label>
+    <div class="quick">${quick.map(([d, l]) => `<button type="button" class="plate" data-to="${d}">${l}</button>`).join('')}</div>
+    <label class="check"><input type="checkbox" name="sched"><span>Also make it the usual workout for that weekday</span></label>
+    <button class="btn wide" type="submit">Copy workout</button>
+  </form>`;
+}
+function bindCopy() {
+  const f = $('form[data-form="copy"]');
+  f.querySelectorAll('[data-to]').forEach((b) => b.addEventListener('click', (e) => { e.preventDefault(); f.to.value = b.dataset.to; }));
+}
+function copyFromSheet(date) {
+  const logs = state.gym.log;
+  const past = Object.keys(logs).filter((d) => d !== date && d <= C.isoDate() && !logs[d].rest && logs[d].exercises.length).sort().reverse().slice(0, 30);
+  return `<h2 id="sheet-title">Copy a past day</h2>
+  <p class="muted">Pick a workout to copy into ${C.fmtDay(date)}. It uses your current weights.</p>
+  ${past.length ? `<ul class="lib-list">${past.map((d) => { const ex = logs[d].exercises.filter((e) => e.done); const list = ex.length ? ex : logs[d].exercises; return `<li><button class="lib-row" data-action="copy-from" data-from="${d}" data-to="${date}">
+    <span>${C.fmtDay(d)}${state.gym.dayNames[weekdayOf(d)] ? `, ${esc(state.gym.dayNames[weekdayOf(d)])}` : ''}<small>${esc(list.map((e) => e.name).join(', '))}</small></span><b>${logs[d].finished ? 'Logged' : ''}</b></button></li>`; }).join('')}</ul>`
+    : '<p class="empty">No past workouts yet. They show up here once you log a day.</p>'}`;
+}
+async function copyWorkout(from, to, alsoSchedule) {
+  if (from === to) return toast('Pick a different date to copy to.');
+  const src = state.gym.log[from];
+  const list = src && (src.finished || from < C.isoDate()) ? (src.exercises.some((e) => e.done) ? src.exercises.filter((e) => e.done) : src.exercises) : rowsFor(from);
+  const keys = [...new Set(list.map((e) => e.key))].filter((k) => lib()[k]);
+  if (!keys.length) return toast('There are no exercises to copy.');
+  const t = state.gym.log[to];
+  if (t && t.finished && !confirm(`${C.fmtDay(to)} is already logged. Replace it with this workout?`)) return;
+  const wd = weekdayOf(to);
+  if (alsoSchedule) {
+    state.gym.days[wd] = keys.map((key) => ({ id: uid(), key }));
+    delete state.gym.rest[wd];
+    delete state.gym.log[to];
+  } else state.gym.log[to] = { exercises: keys.map(snap), finished: false, custom: true, rest: false };
+  ui.gymDate = to;
+  await save(); closeSheet(); rerender();
+  toast(`Copied to ${C.fmtDay(to)}${alsoSchedule ? `, and it's now your ${DAY_NAME[wd]} schedule` : ''}`);
 }
 
 // Weight picker for an exercise: a machine's weight stack (tap where the pin goes),
@@ -695,21 +800,28 @@ function equipPicker(x = {}) {
   const eq = x.equip || (x.plates && x.plates.length ? 'plates' : 'stack');
   const st = stackOf(x);
   return `<div class="equip" data-equip>
-    <div class="seg seg3" role="group" aria-label="How the weight is loaded">${[['stack', 'Machine stack'], ['plates', 'Bar + plates'], ['none', 'Type it']].map(([k, l]) => `<button type="button" data-eq="${k}" aria-pressed="${eq === k}">${l}</button>`).join('')}</div>
+    <p class="equip-q">What do you lift with?</p>
+    <div class="equip-opts" role="group" aria-label="What you lift with">${[['stack', 'Machine', 'Pin in a weight stack'], ['plates', 'Barbell', 'Bar with plates'], ['none', 'Dumbbells', 'Or bodyweight, kettlebell']].map(([k, l, d]) => `<button type="button" data-eq="${k}" aria-pressed="${eq === k}"><b>${l}</b><span>${d}</span></button>`).join('')}</div>
     <input type="hidden" name="equip" value="${eq}">
     <div data-panel="stack"${eq === 'stack' ? '' : ' hidden'}>
-      <div class="three">
-        <label>Plate kg<input name="sPlate" inputmode="decimal" value="${kgs(st.plate)}"></label>
-        <label>Plates<input name="sCount" inputmode="numeric" value="${st.count}"></label>
-        <label>Top plate<input name="sFirst" inputmode="decimal" placeholder="same kg" value="${st.first != null ? kgs(st.first) : ''}"></label>
-      </div>
-      <p class="fine">Tap the plate the pin goes in.</p>
+      <p class="fine">Tap the plate the pin goes in and the weight fills in.</p>
       <div class="stack" data-stack></div>
       <input type="hidden" name="pins" value="${x.equip === 'stack' && x.pins ? x.pins : ''}">
+      <details class="equip-more"><summary>This machine's plates: ${kgs(st.plate)} kg × ${st.count}</summary>
+        <div class="three">
+          <label>Each plate (kg)<input name="sPlate" inputmode="decimal" value="${kgs(st.plate)}"></label>
+          <label>Number of plates<input name="sCount" inputmode="numeric" value="${st.count}"></label>
+          <label>Top plate (kg)<input name="sFirst" inputmode="decimal" placeholder="Same" value="${st.first != null ? kgs(st.first) : ''}"></label>
+        </div>
+        <p class="fine">Only fill in the top plate if it's lighter or heavier than the rest.</p>
+      </details>
+    </div>
+    <div data-panel="none"${eq === 'none' ? '' : ' hidden'}>
+      <p class="fine">Type the weight in the box above. For dumbbells, enter the weight of one dumbbell. Use 0 for bodyweight.</p>
     </div>
     <div data-panel="plates"${eq === 'plates' ? '' : ' hidden'}>
-      <div class="plate-top"><label>Bar <input name="bar" inputmode="decimal" value="${kgs(x.bar ?? state.gym.bar)}"> kg</label><button type="button" class="link" data-plate-clear>Clear</button></div>
-      <p class="fine">Tap a plate to add one to each side.</p>
+      <div class="plate-top"><label>Bar <input name="bar" inputmode="decimal" value="${kgs(x.bar ?? state.gym.bar)}"> kg</label><button type="button" class="link" data-plate-clear>Clear plates</button></div>
+      <p class="fine">Tap the plates you put on one side. Both sides are counted for you.</p>
       <div class="plate-chips">${state.gym.plates.map((p) => `<button type="button" class="plate" data-plate="${p}">${kgs(p)}</button>`).join('')}</div>
       <div class="plate-sel" data-plate-sel></div>
       <input type="hidden" name="plates" value="${(x.plates || []).join(',')}">
@@ -779,10 +891,13 @@ function readEquip(f) {
   const pins = parseInt(f.pins.value, 10) || null, plates = f.plates.value ? f.plates.value.split(',').map(Number) : [];
   if (f.equip.value === 'stack' && pins) return { equip: 'stack', stack, pins, plates: [], bar: null };
   if (f.equip.value === 'plates' && plates.length) return { equip: 'plates', stack, pins: null, plates, bar: num(f.bar.value) || 0 };
-  return { equip: f.equip.value === 'stack' ? 'stack' : 'none', stack, pins: null, plates: [], bar: null };
+  return { equip: ['stack', 'plates'].includes(f.equip.value) ? f.equip.value : 'none', stack, pins: null, plates: [], bar: f.equip.value === 'plates' ? num(f.bar.value) || 0 : null };
 }
 
+// addToDay: 'date:YYYY-MM-DD' or 'sched:mon', where a new exercise goes once created.
 function exerciseForm(x = {}, addToDay = '') {
+  const [tk, tv] = addToDay ? addToDay.split(':') : [];
+  const where = tk === 'date' ? C.fmtDay(tv) : tk === 'sched' ? `${DAY_NAME[tv]}s` : '';
   return `<h2 id="sheet-title">${x.key ? 'Edit exercise' : 'New exercise'}</h2>
   <form data-form="exercise" class="form">
     <input type="hidden" name="key" value="${esc(x.key || '')}">
@@ -794,22 +909,22 @@ function exerciseForm(x = {}, addToDay = '') {
       <label>Reps<input name="reps" inputmode="numeric" required value="${x.reps ?? 10}"></label>
     </div>
     ${equipPicker(x)}
-    <button class="btn wide" type="submit">${x.key ? 'Save exercise' : addToDay ? `Create and add to ${DAY_NAME[addToDay]}` : 'Create exercise'}</button>
+    <button class="btn wide" type="submit">${x.key ? 'Save exercise' : where ? `Create and add to ${where}` : 'Create exercise'}</button>
   </form>
   ${x.key ? `<div class="sheet-actions"><button class="btn danger" data-action="delete-exercise" data-key="${esc(x.key)}">Delete exercise</button></div>` : ''}`;
 }
 
 // ----- exercise picker: your exercises first, then common ones, with search -----
 function pickerSheet() {
-  const d = gymDay(), date = ui.gymDate;
-  const lg = state.gym.log[date];
-  const onDay = new Set([...state.gym.days[d].map((i) => i.key), ...(lg ? lg.exercises.map((e) => e.key) : [])]);
+  const [tk, tv] = ui.pick.split(':');
+  const onDay = new Set(tk === 'sched' ? schedKeys(tv) : rowsFor(tv).map((e) => e.key));
   const mine = libList().filter((x) => !onDay.has(x.key));
   const groups = {};
   for (const x of CATALOG) if (!lib()[C.exKey(x.name)]) (groups[x.group] = groups[x.group] || []).push(x);
   const row = (attrs, name, sub) => `<li data-find="${esc(name)} ${esc(sub)}"><button class="lib-row" ${attrs}><span>${esc(name)}<small>${esc(sub)}</small></span>${icon('plus')}</button></li>`;
   const EQ = { plates: 'Bar or plates', stack: 'Machine or cable', none: 'Dumbbells or bodyweight' };
-  return `<h2 id="sheet-title">Add to ${DAY_NAME[d]}s</h2>
+  return `${tk === 'sched' ? `<button class="link back-link" data-action="sched-day" data-day="${tv}">${icon('back')}${DAY_NAME[tv]}s</button>` : ''}
+  <h2 id="sheet-title">Add to ${tk === 'sched' ? `${DAY_NAME[tv]}s` : C.fmtDay(tv)}</h2>
   <input type="search" class="search" data-search placeholder="Search, e.g. curl, chest, squat" aria-label="Search exercises" autocomplete="off" enterkeyhint="search">
   ${mine.length ? `<section data-grp><h3>Your exercises</h3><ul class="lib-list">${mine.map((x) => row(`data-action="pick-ex" data-key="${esc(x.key)}"`, x.name, `${kgs(x.weight)} kg, ${x.sets} × ${x.reps}`)).join('')}</ul></section>` : ''}
   ${Object.entries(groups).map(([g, list]) => `<section data-grp><h3>${g}</h3><ul class="lib-list">${list.map((x) => row(`data-action="pick-new" data-name="${esc(x.name)}" data-equip="${x.equip}"`, x.name, `${g}, ${EQ[x.equip]}`)).join('')}</ul></section>`).join('')}
@@ -829,13 +944,21 @@ function bindSearch() {
     const c = $('[data-custom] span', box); if (c) c.textContent = q ? `Create “${q}”` : 'Create your own exercise';
   });
 }
-async function addToDay(key) {
-  const d = gymDay(), lg = state.gym.log[ui.gymDate];
-  if (!state.gym.days[d].some((i) => i.key === key)) state.gym.days[d].push({ id: uid(), key }); // weekly plan
-  if (lg && !lg.exercises.some((e) => e.key === key)) lg.exercises.push(snap(key)); // this date's record
-  await save(); closeSheet(); rerender(); toast(`${lib()[key].name} added to ${DAY_NAME[d]}s`);
+// Adds an exercise to one date (that date only) or to a weekday on the schedule.
+async function addTo(target, key, msg = '') {
+  const [tk, tv] = target.split(':');
+  if (tk === 'sched') {
+    if (!state.gym.days[tv].some((i) => i.key === key)) state.gym.days[tv].push({ id: uid(), key });
+    delete state.gym.rest[tv];
+    await save(); rerender(); openSheet(schedDaySheet(tv), bindDayName);
+    return toast(msg || `${lib()[key].name} added to ${DAY_NAME[tv]}s`);
+  }
+  const lg = ensureLog(tv);
+  lg.rest = false; lg.custom = true;
+  if (!lg.exercises.some((e) => e.key === key)) lg.exercises.push(snap(key));
+  await save(); closeSheet(); rerender(); toast(msg || `${lib()[key].name} added to ${C.fmtDay(tv)}`);
 }
-const newExercise = (x) => openSheet(exerciseForm(x, gymDay()), () => { const f = $('form[data-form="exercise"]'); bindEquip(f); (x.name ? f.weight : f.name).focus(); });
+const newExercise = (x) => openSheet(exerciseForm(x, ui.pick), () => { const f = $('form[data-form="exercise"]'); bindEquip(f); (x.name ? f.weight : f.name).focus(); });
 
 // ----- how-to guide: one page per tab in use, then a note on backups -----
 function guidePages() {
@@ -851,8 +974,9 @@ function guidePages() {
     'Your 5K, 10K and half marathon times are ranked against runners of your age and sex. Times marked estimated are predicted from your other runs.',
   ] });
   if (on('gym')) pages.push({ ic: 'gym', t: 'Gym', pts: [
-    'Pick a day at the top, then tap Add exercise. Search the common list or create your own.',
-    'Whatever you put on a weekday repeats every week.',
+    'Tap Schedule to plan your usual week: what you train each weekday, or a rest day. It shows on the calendar and repeats every week.',
+    'Each date starts from the schedule. Add or remove exercises on a date and only that date changes.',
+    'Copy a workout to another day, copy a past day into today, or mark any date as a rest day.',
     'The first weight you enter is your baseline. Tap + when you lift heavier and your progress is recorded.',
     'Tap Didn’t do for anything you skipped, then Finish workout to log the day.',
   ] });
@@ -925,38 +1049,33 @@ function librarySheet() {
   ${all.length ? `<ul class="lib-list">${all.map((x) => { const used = daysUsing(x.key); return `<li data-find="${esc(x.name)}"><button class="lib-row" data-action="edit-exercise" data-key="${esc(x.key)}">
     <span>${esc(x.name)}<small>${x.sets} × ${x.reps}${used.length ? `, ${used.map((d) => DAY_NAME[d].slice(0, 3)).join(' ')}` : ', not on any day'}</small></span><b>${kgs(x.weight)} kg</b></button></li>`; }).join('')}</ul>`
     : `<p class="empty">No exercises yet.</p>`}
-  <h3>Default machine stack</h3>
-  <p class="fine">New exercises start with this; you can change it per machine.</p>
+  <details class="equip-more gym-gear"><summary>Equipment at your gym</summary>
+  <h3>Machines</h3>
+  <p class="fine">The usual weight stack. New machine exercises start with this, and you can change it for each machine.</p>
   <form data-form="stack-default" class="add-day stack-default">
     <label class="inline">Each plate<input name="plate" inputmode="decimal" value="${kgs(stackOf().plate)}"> kg</label>
     <label class="inline">Plates<input name="count" inputmode="numeric" value="${stackOf().count}"></label>
     <button class="btn ghost" type="submit">Save</button>
   </form>
   <h3>Barbell plates</h3>
-  <p class="fine">Tap a plate to remove it.</p>
+  <p class="fine">The plate sizes your gym has. Tap one to remove it.</p>
   <div class="plate-chips">${state.gym.plates.map((p) => `<button type="button" class="plate" data-action="remove-plate" data-p="${p}" aria-label="Remove ${kgs(p)} kg plate">${kgs(p)} ×</button>`).join('')}</div>
   <form data-form="add-plate" class="add-day"><input name="p" inputmode="decimal" placeholder="Add a plate, e.g. 7.5" aria-label="Plate weight in kg"><button class="btn" type="submit">Add</button></form>
-  <form data-form="bar" class="add-day"><label class="inline">Default bar<input name="bar" inputmode="decimal" value="${kgs(state.gym.bar)}"> kg</label><button class="btn ghost" type="submit">Save</button></form>`;
+  <form data-form="bar" class="add-day"><label class="inline">Default bar<input name="bar" inputmode="decimal" value="${kgs(state.gym.bar)}"> kg</label><button class="btn ghost" type="submit">Save</button></form>
+  </details>`;
 }
 
-function dayNameSheet(day) {
-  return `<h2 id="sheet-title">Name ${DAY_NAME[day]}</h2>
-  <form data-form="day-name" class="form">
-    <input type="hidden" name="day" value="${day}">
-    <label>What are you training?<input name="name" maxlength="30" placeholder="Push, Legs, Back & biceps…" value="${esc(state.gym.dayNames[day] || '')}" autocomplete="off"></label>
-    <div class="quick">${['Push', 'Pull', 'Legs', 'Upper', 'Lower', 'Full body', 'Rest'].map((n) => `<button type="button" class="plate" data-name="${n}">${n}</button>`).join('')}</div>
-    <button class="btn wide" type="submit">Save</button>
-  </form>`;
-}
 function bindDayName() {
   const f = $('form[data-form="day-name"]');
+  if (!f) return;
   f.querySelectorAll('[data-name]').forEach((b) => b.addEventListener('click', (e) => { e.preventDefault(); f.name.value = b.dataset.name; }));
 }
 
 function exHistory(key, date) {
   const x = lib()[key], h = state.gym.history[key];
   const l = liftSummaries().find((s) => s.key === key);
-  const day = date && (state.gym.days[weekdayOf(date)].some((i) => i.key === key) || (state.gym.log[date] && state.gym.log[date].exercises.some((e) => e.key === key))) ? weekdayOf(date) : null;
+  const dlg = date && state.gym.log[date];
+  const day = date && !(dlg && dlg.finished) && rowsFor(date).some((e) => e.key === key) ? date : null;
   const name = (x || h || (state.gym.log[date] && state.gym.log[date].exercises.find((e) => e.key === key)) || { name: key }).name;
   return `<h2 id="sheet-title">${esc(name)}</h2>
   ${l ? `<div class="stats4">
@@ -967,7 +1086,7 @@ function exHistory(key, date) {
   </div>` : ''}
   <div class="sheet-actions">
     ${x ? `<button class="btn" data-action="increase" data-key="${esc(key)}">${icon('plus')}New weight</button><button class="btn ghost" data-action="edit-exercise" data-key="${esc(key)}">Edit</button>` : ''}
-    ${day ? `<button class="btn danger" data-action="remove-from-day" data-key="${esc(key)}" data-date="${date}">Remove from ${DAY_NAME[day]}s</button>` : ''}
+    ${day ? `<button class="btn danger" data-action="remove-from-day" data-key="${esc(key)}" data-date="${date}">Remove from ${C.fmtDate(date)}</button>` : ''}
   </div>
   <div class="card-head" style="margin:20px 0 4px"><h3 style="margin:0">History</h3><button class="link" data-action="log-entry" data-key="${esc(key)}">+ Add past entry</button></div>
   ${h && h.entries.length ? `<p class="fine" style="margin:0 0 6px">Tap an entry to edit or delete it.</p><ul class="history">${h.entries.map((e, i) => ({ e, i })).reverse().map(({ e, i }) => {
@@ -1038,6 +1157,7 @@ function importSheet() {
   <ol class="steps">
     <li>On strava.com go to <b>Settings → My Account → Download or Delete Your Account → Get Started → Request Your Archive</b>.</li>
     <li>Strava emails you a link, usually within a few hours. Download the zip to Files.</li>
+    <li>Strava only lets you request this archive about once a week, so it can be up to a week behind. Add newer runs one at a time (above) or with Add.</li>
     <li>Tap <b>Choose files</b> and pick the zip. Runs you already have are updated, not duplicated.</li>
   </ol>
   <label class="btn wide file">Choose files<input type="file" multiple data-action="import-runs" hidden></label>
@@ -1302,8 +1422,40 @@ const actions = {
     await save(); closeSheet(); rerender(); toast('Weigh-in deleted');
   },
   library: () => openSheet(librarySheet(), bindSearch),
-  'pick-open': () => openSheet(pickerSheet(), bindSearch),
-  'pick-ex': (el) => addToDay(el.dataset.key),
+  'pick-open': (el) => { ui.pick = el.dataset.sched ? `sched:${el.dataset.sched}` : `date:${el.dataset.date || ui.gymDate}`; openSheet(pickerSheet(), bindSearch); },
+  'pick-ex': (el) => addTo(ui.pick, el.dataset.key),
+  schedule: () => openSheet(scheduleSheet()),
+  'sched-day': (el) => openSheet(schedDaySheet(el.dataset.day), bindDayName),
+  'sched-rest': async (el) => {
+    const d = el.dataset.day;
+    if (el.dataset.rest === '1') state.gym.rest[d] = true; else delete state.gym.rest[d];
+    await save(); rerender(); openSheet(schedDaySheet(d), bindDayName);
+  },
+  'sched-rm': async (el) => {
+    const d = el.dataset.day;
+    state.gym.days[d] = state.gym.days[d].filter((i) => i.key !== el.dataset.key);
+    await save(); rerender(); openSheet(schedDaySheet(d), bindDayName);
+  },
+  'copy-open': (el) => openSheet(copySheet(el.dataset.date), bindCopy),
+  'copy-from-open': (el) => openSheet(copyFromSheet(el.dataset.date)),
+  'copy-from': (el) => copyWorkout(el.dataset.from, el.dataset.to, false),
+  'rest-day': async (el) => {
+    const date = el.dataset.date, lg = ensureLog(date);
+    Object.assign(lg, { rest: true, exercises: [], finished: false, custom: true });
+    await save(); rerender(); toast(`${C.fmtDay(date)} set as a rest day`);
+  },
+  'train-day': async (el) => {
+    const date = el.dataset.date, d = weekdayOf(date);
+    if (schedRest(d)) state.gym.log[date] = { exercises: schedKeys(d).map(snap), finished: false, custom: true, rest: false };
+    else delete state.gym.log[date];
+    await save(); rerender();
+  },
+  'reset-day': async (el) => {
+    const lg = state.gym.log[el.dataset.date];
+    if (lg && lg.exercises.length && !confirm('Go back to the schedule for this date? Changes you made here are removed.')) return;
+    delete state.gym.log[el.dataset.date];
+    await save(); rerender(); toast('Back to the schedule');
+  },
   'pick-new': (el) => newExercise({ name: el.dataset.name, equip: el.dataset.equip }),
   'pick-custom': () => { const q = ($('#sheet-body [data-search]') || {}).value || ''; newExercise({ name: q.trim() }); },
   guide: () => openSheet(guideSheet(0)),
@@ -1329,13 +1481,12 @@ const actions = {
     toast('Entry deleted');
   },
   'remove-from-day': async (el) => {
-    const { key, date } = el.dataset, d = weekdayOf(date), lg = state.gym.log[date];
-    const name = (lib()[key] || (lg && lg.exercises.find((e) => e.key === key)) || { name: 'Exercise' }).name;
-    state.gym.days[d] = state.gym.days[d].filter((i) => i.key !== key);
-    if (lg) { lg.exercises = lg.exercises.filter((e) => e.key !== key); if (!lg.exercises.length) delete state.gym.log[date]; }
-    await save(); closeSheet(); rerender(); toast(`${name} removed from ${DAY_NAME[d]}s`);
+    const { key, date } = el.dataset, lg = ensureLog(date);
+    const name = (lib()[key] || lg.exercises.find((e) => e.key === key) || { name: 'Exercise' }).name;
+    lg.exercises = lg.exercises.filter((e) => e.key !== key); lg.custom = true;
+    await save(); closeSheet(); rerender(); toast(`${name} removed from ${C.fmtDay(date)}`);
   },
-  'name-day': () => openSheet(dayNameSheet(gymDay()), bindDayName),
+  'name-day': () => openSheet(schedDaySheet(gymDay()), bindDayName),
   'remove-plate': async (el) => {
     state.gym.plates = state.gym.plates.filter((p) => p !== Number(el.dataset.p));
     await save(); openSheet(librarySheet());
@@ -1347,6 +1498,7 @@ const actions = {
   'gym-today': () => { ui.gymDate = C.isoDate(); rerender(); },
   'workout-done': async (el) => {
     const date = el.dataset.date, lg = ensureLog(date);
+    if (date >= C.isoDate()) lg.exercises = lg.exercises.map(live);
     lg.finished = true;
     await save(); rerender(); toast(`${C.fmtDay(date)} logged`);
   },
@@ -1433,11 +1585,7 @@ const forms = {
     }
     lib()[key] = entry;
     const res = recordLift(name, weight, sets, reps, { correction: !!oldKey });
-    if (f.addDay.value) {
-      state.gym.days[f.addDay.value].push({ id: uid(), key });
-      const lg = state.gym.log[ui.gymDate];
-      if (lg && weekdayOf(ui.gymDate) === f.addDay.value) lg.exercises.push(snap(key));
-    }
+    if (f.addDay.value) return addTo(f.addDay.value, key, res === 'baseline' ? `${name}: baseline set at ${kgs(weight)} kg` : '');
     await save(); closeSheet(); rerender();
     toast(res === 'baseline' && !oldKey ? `${name}: baseline set at ${kgs(weight)} kg` : res === 'up' ? `${name}: ${kgs(weight)} kg recorded` : 'Exercise saved');
   },
@@ -1471,16 +1619,14 @@ const forms = {
     await save(); rerender(); openSheet(exHistory(key));
     toast(f.idx.value !== '' ? 'Entry saved' : 'Entry added');
   },
-  'add-to-day': async (f) => {
-    const key = f.key.value;
-    if (key === '__new') return openSheet(exerciseForm({}, gymDay()), () => bindEquip($('form[data-form="exercise"]')));
-    if (!key) return toast(libList().length ? 'Pick an exercise from the list' : 'Create an exercise first');
-    await addToDay(key);
+  copy: async (f) => {
+    if (!f.to.value) return toast('Pick a date to copy to');
+    await copyWorkout(f.from.value, f.to.value, f.sched.checked);
   },
   'day-name': async (f) => {
     const n = f.name.value.trim();
     if (n) state.gym.dayNames[f.day.value] = n; else delete state.gym.dayNames[f.day.value];
-    await save(); closeSheet(); rerender();
+    await save(); rerender(); openSheet(schedDaySheet(f.day.value), bindDayName); toast('Name saved');
   },
   'add-plate': async (f) => {
     const p = num(f.p.value);

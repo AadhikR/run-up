@@ -479,3 +479,38 @@ body.setup main { bottom: 0; }
 .guide-list li { position: relative; padding-left: 18px; line-height: 1.5; color: var(--text); }
 .guide-list li::before { content: ""; position: absolute; left: 0; top: .62em; width: 6px; height: 6px; border-radius: 99px; background: var(--lime); }
 .guide-nav { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 24px; }
+
+/* ---------- gym schedule, copy, rest ---------- */
+.top-actions .btn { padding: 0 13px; font-size: 14px; min-height: 40px; }
+.days button { height: 58px; }
+.days button em { font-style: normal; font-size: 9px; font-weight: 700; max-width: 40px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; opacity: .8; margin-top: 1px; }
+.days button em:empty { display: none; }
+.days button.rest { color: var(--muted); background: transparent; box-shadow: inset 0 0 0 1.5px var(--card-2); }
+.days button.rest.is-today { box-shadow: inset 0 0 0 2px var(--lime); }
+.days button.rest[aria-pressed="true"] { background: var(--card-2); color: var(--text); }
+.day-tools { display: flex; flex-wrap: wrap; gap: 8px; padding-top: 4px; padding-bottom: 16px; }
+.chip-btn { display: inline-flex; align-items: center; gap: 6px; border: 0; border-radius: 999px; background: var(--card-2); color: var(--text); font-weight: 700; font-size: 13.5px; min-height: 36px; padding: 0 13px; }
+.chip-btn .ic { width: 16px; height: 16px; color: var(--lime); }
+.rest-card { display: flex; gap: 12px; align-items: center; padding-top: 6px; padding-bottom: 12px; }
+.rest-card > .ic { width: 28px; height: 28px; color: var(--lime); flex: none; }
+.rest-card p { margin: 2px 0 0; color: var(--muted); font-size: 14px; }
+.back-link { display: inline-flex; align-items: center; gap: 2px; margin: 0 0 6px -4px; font-weight: 700; }
+.back-link .ic { width: 18px; height: 18px; }
+.seg.seg2 { grid-template-columns: 1fr 1fr; margin: 10px 0 14px; }
+.sched-ex { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 0; border-top: 1px solid var(--line); font-weight: 700; }
+.sched-ex small { display: block; color: var(--muted); font-weight: 500; font-size: 13px; }
+.form label.check { flex-direction: row; align-items: center; gap: 10px; color: var(--text); font-weight: 600; }
+.form label.check input { width: 22px; height: 22px; min-height: 0; flex: none; accent-color: var(--lime); }
+.run-note { margin: -8px 2px 14px; }
+
+/* ---------- what you lift with ---------- */
+.equip-q { margin: 2px 2px 0; font-size: 14px; color: var(--muted); font-weight: 600; }
+.equip-opts { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.equip-opts button { border: 1.5px solid transparent; border-radius: 14px; background: var(--card); color: var(--text); padding: 10px 6px; display: flex; flex-direction: column; align-items: center; gap: 3px; text-align: center; transition: border-color .15s, background .15s; }
+.equip-opts b { font-size: 14px; }
+.equip-opts span { font-size: 11px; color: var(--muted); font-weight: 600; line-height: 1.25; }
+.equip-opts button[aria-pressed="true"] { border-color: var(--lime); background: rgba(197, 242, 58, .08); }
+.equip-more summary { cursor: pointer; color: var(--muted); font-size: 13.5px; font-weight: 700; padding: 6px 0; list-style-position: inside; }
+.equip-more[open] summary { margin-bottom: 8px; }
+.gym-gear { margin-top: 20px; border-top: 1px solid var(--line); padding-top: 10px; }
+.gym-gear summary { font-size: 16px; color: var(--text); }
