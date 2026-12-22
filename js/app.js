@@ -19,7 +19,7 @@ const ui = { gymDate: C.isoDate(), weightRange: 'all' };
 function defaultState() {
   return {
     v: 1,
-    profile: { name: 'Raj', dob: null, sex: 'male', height: null, activity: 1.375, goalType: 'gain', goalWeight: null, goalStart: null, weeklyRunKm: null },
+    profile: { name: '', dob: null, sex: null, onboarded: false, height: null, activity: 1.375, goalType: 'gain', goalWeight: null, goalStart: null, weeklyRunKm: null },
     weights: [],
     runs: [],
     gym: { days: Object.fromEntries(DAYS.map((d) => [d, []])), history: {}, sessions: [], library: {}, dayNames: {}, plates: [25, 20, 15, 10, 5, 2.5, 1.25], bar: 20 },
@@ -37,7 +37,7 @@ function runCal(run) { return C.runCalories(run, C.weightOn(weights(), run.date)
 
 function energy(date = C.isoDate()) {
   const p = state.profile, kg = latestKg();
-  if (!p.height || !kg || !p.dob) return null;
+  if (!p.height || !kg || !p.dob || !p.sex) return null;
   const b = C.bmr({ kg, heightCm: p.height, age: age(), sex: p.sex });
   const base = b * p.activity;
   const g = C.rateGuide(p.goalType, kg);
@@ -180,12 +180,12 @@ function bestEffort(dist) {
   return best;
 }
 function raceTimes() {
-  const pred = racePredictions(), a = age(), male = state.profile.sex !== 'female';
+  const pred = racePredictions(), a = age(), sex = state.profile.sex;
   return [[5000, '5K', 'p5'], [10000, '10K', 'p10'], [21097.5, 'Half marathon', 'phm']].map(([d, label, k]) => {
     const real = bestEffort(d);
     const time = real ? real.time : pred ? pred[k] : null;
     if (time == null) return null;
-    return { d, label, time, estimated: !real, pct: a != null && male ? C.runPercentile(d, time, a) : null };
+    return { d, label, time, estimated: !real, pct: a != null && sex ? C.runPercentile(d, time, a, sex) : null };
   }).filter(Boolean);
 }
 function runProgress() {
@@ -241,7 +241,7 @@ function viewHome() {
 
   return `
   <header class="top">
-    <div><p class="hello">Hello, ${esc(p.name)}</p><p class="today">${['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'][d.getDay()]}, ${d.getDate()} ${C.MONTHS[d.getMonth()]}</p></div>
+    <div><p class="hello">${p.name ? `Hello, ${esc(p.name)}` : 'Hello'}</p><p class="today">${['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'][d.getDay()]}, ${d.getDate()} ${C.MONTHS[d.getMonth()]}</p></div>
     <button class="icon-btn" data-action="open-settings" aria-label="Settings">${icon('gear')}</button>
   </header>
 
@@ -313,10 +313,10 @@ function viewRun() {
     <div id="km-chart" class="chart"></div>
   </section>
   ${times.length ? `<div class="tiles two">
-    ${times.map((x) => `<div class="tile">${icon('clock')}<span class="tile-lab">${x.label}${x.estimated ? ' <i class="est">estimated</i>' : ''}</span><span class="tile-num">${C.fmtDuration(x.time)}</span><span class="tile-sub">${x.pct != null ? `faster than <b>${x.pct}%</b>` : 'add birthday for ranking'}</span></div>`).join('')}
+    ${times.map((x) => `<div class="tile">${icon('clock')}<span class="tile-lab">${x.label}${x.estimated ? ' <i class="est">estimated</i>' : ''}</span><span class="tile-num">${C.fmtDuration(x.time)}</span><span class="tile-sub">${x.pct != null ? `faster than <b>${x.pct}%</b>` : 'add birthday and sex in Settings to rank'}</span></div>`).join('')}
     ${times[0].pct != null ? `<div class="tile">${icon('bolt')}<span class="tile-lab">Your level</span><span class="tile-num lvl">${C.levelName(times[0].pct)}</span><span class="tile-sub">from your 5K</span></div>` : ''}
   </div>
-  ${age() != null ? `<p class="caption">Compared with male runners aged ${age()} (Running Level).</p>` : ''}` : ''}
+  ${age() != null && state.profile.sex ? `<p class="caption">Compared with ${state.profile.sex === 'female' ? 'women' : 'men'} aged ${age()} (Running Level).</p>` : ''}` : ''}
   ${progress.length ? `<section class="card">
     <div class="card-head"><h2>Your progress</h2></div>
     <ul class="insights">${progress.map((i) => `<li><span class="ins-ic">${icon(i.icon)}</span><div><p>${esc(i.text)}</p></div></li>`).join('')}</ul>
@@ -995,7 +995,7 @@ function settingsSheet() {
     </div>
     <div class="two">
       <label>Height (cm)<input name="height" inputmode="decimal" placeholder="175" value="${p.height ?? ''}"></label>
-      <label>Sex (for calorie formula)<select name="sex"><option value="male" ${p.sex === 'male' ? 'selected' : ''}>Male</option><option value="female" ${p.sex === 'female' ? 'selected' : ''}>Female</option></select></label>
+      <label>Sex (for calories and running levels)<select name="sex"><option value="" ${p.sex ? '' : 'selected'} disabled>Choose</option><option value="male" ${p.sex === 'male' ? 'selected' : ''}>Male</option><option value="female" ${p.sex === 'female' ? 'selected' : ''}>Female</option></select></label>
     </div>
     <label>Daily activity (excluding runs)<select name="activity">
       ${[[1.2, 'Mostly sitting'], [1.375, 'Light: on your feet some of the day, gym 3×/week'], [1.55, 'Moderate: lots of walking or an active job, plus gym'], [1.725, 'Very active: physical job plus hard training']].map(([v, l]) => `<option value="${v}" ${p.activity === v ? 'selected' : ''}>${l}</option>`).join('')}
@@ -1042,6 +1042,37 @@ function settingsSheet() {
 }
 
 // ---------- render + sheet + toast ----------
+// ----- first run -----
+function viewWelcome() {
+  const opt = (v, l, sel) => `<option value="${v}"${sel ? ' selected' : ''}>${l}</option>`;
+  return `<section class="welcome">
+    <img class="welcome-mark" src="icons/bolt-192.png" alt="" width="64" height="64">
+    <h1>Run Up</h1>
+    <p class="welcome-lede">Track runs, gym sessions and weight in one place. Everything stays on this phone, with no account to make.</p>
+    <form data-form="welcome" class="form">
+      <label>Your name<input name="name" autocomplete="given-name" placeholder="Alex" required></label>
+      <div class="two">
+        <label>Birthday<input type="date" name="dob" max="${C.isoDate()}"></label>
+        <label>Sex<select name="sex"><option value="" selected disabled>Choose</option>${opt('male', 'Male')}${opt('female', 'Female')}</select></label>
+      </div>
+      <div class="two">
+        <label>Height (cm)<input name="height" inputmode="decimal" placeholder="175"></label>
+        <label>Weight today (kg)<input name="kg" inputmode="decimal" placeholder="70"></label>
+      </div>
+      <div class="two">
+        <label>Goal<select name="goalType">${opt('lose', 'Lose fat')}${opt('maintain', 'Maintain', true)}${opt('gain', 'Gain weight (lean)')}</select></label>
+        <label>Goal weight (kg)<input name="goalWeight" inputmode="decimal" placeholder="Optional"></label>
+      </div>
+      <p class="welcome-note">Birthday, sex and height set your calorie targets and running levels. You can skip them now and add them in Settings.</p>
+      <button class="btn wide" type="submit">Start</button>
+    </form>
+    <div class="welcome-alt">
+      <span>Used Run Up before?</span>
+      <label class="btn ghost file">Restore a backup<input type="file" accept=".json,application/json" data-action="import" hidden></label>
+    </div>
+  </section>`;
+}
+
 const views = { home: viewHome, run: viewRun, weight: viewWeight, gym: viewGym };
 const after = { run: afterRun, weight: afterWeight };
 // #view is the scrolling area (the page itself never scrolls; see app.css).
@@ -1051,8 +1082,11 @@ function setNav() {
   $('.tabbar').style.setProperty('--i', TAB_ORDER.indexOf(tab));
 }
 function render(animate = false) {
-  setNav();
   const v = $('#view');
+  const setup = !state.profile.onboarded;
+  document.body.classList.toggle('setup', setup);
+  if (setup) { v.innerHTML = viewWelcome(); v.dataset.view = 'welcome'; return; }
+  setNav();
   v.classList.remove('enter');
   v.innerHTML = views[tab]();
   v.dataset.view = tab;
@@ -1373,13 +1407,32 @@ const forms = {
     p.goalWeight = newGoal; p.goalType = f.goalType.value;
     await save(); closeSheet(); rerender(); toast(newGoal ? `Goal set to ${newGoal} kg` : 'Goal cleared');
   },
+  welcome: async (f) => {
+    const p = state.profile;
+    const name = f.name.value.trim();
+    if (!name) return toast('Add your name to start');
+    const h = num(f.height.value), kg = num(f.kg.value), gw = num(f.goalWeight.value);
+    if (f.kg.value.trim() && !(kg > 25 && kg < 300)) return toast('Enter your weight in kg, like 70.5');
+    p.name = name;
+    p.dob = f.dob.value || null;
+    p.sex = f.sex.value || null;
+    p.height = h > 100 && h < 250 ? h : null;
+    p.goalType = f.goalType.value;
+    if (kg > 25 && kg < 300 && !state.weights.some((w) => w.date === C.isoDate())) state.weights.push({ date: C.isoDate(), kg });
+    p.goalWeight = gw > 25 && gw < 300 ? gw : null;
+    p.goalStart = p.goalWeight && latestKg() ? { date: C.isoDate(), kg: latestKg() } : null;
+    p.onboarded = true;
+    tab = 'home'; localStorage.setItem('tab', tab);
+    await save(); render(true);
+    toast(`Welcome, ${name}`);
+  },
   settings: async (f) => {
     const p = state.profile;
     const h = num(f.height.value), gw = num(f.goalWeight.value), rk = num(f.weeklyRunKm.value);
-    p.name = f.name.value.trim() || 'Raj';
+    p.name = f.name.value.trim();
     p.dob = f.dob.value || p.dob;
     p.height = h > 100 && h < 250 ? h : null;
-    p.sex = f.sex.value;
+    p.sex = f.sex.value || p.sex;
     p.activity = Number(f.activity.value);
     p.goalType = f.goalType.value;
     const newGoal = gw > 25 && gw < 250 ? gw : null;
@@ -1423,6 +1476,7 @@ async function importBackup(file) {
     }
     migrateGym(state.gym);
     if (data.strava && data.strava.hidden) state.strava.hidden = [...new Set([...(state.strava.hidden || []), ...data.strava.hidden])];
+    state.profile.onboarded = true;
     await save(); closeSheet(); render();
     toast(`Restored ${newW.length} weigh-in${newW.length === 1 ? '' : 's'} and ${newR.length} run${newR.length === 1 ? '' : 's'}`, 4000);
   } catch { toast('That file isn’t a Run Up backup.'); }
@@ -1479,6 +1533,8 @@ async function init() {
   state.strava = { ...d.strava, ...state.strava };
   state.gym = { ...state.gym, days: { ...d.gym.days, ...state.gym.days }, history: state.gym.history || {}, sessions: state.gym.sessions || [] };
   migrateGym(state.gym);
+  // Anyone who already has data in the app has set it up before.
+  if (!state.profile.onboarded && (state.weights.length || state.runs.length || state.profile.dob || Object.keys(state.gym.library || {}).length)) state.profile.onboarded = true;
   save();
   persist();
   fixTopInset();

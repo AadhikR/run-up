@@ -437,3 +437,13 @@ i.est { font-style: normal; font-size: 10.5px; font-weight: 800; color: var(--li
 .days button[aria-pressed="true"]::after { bottom: -8px; }
 .date-sub { color: var(--muted); font-weight: 600; font-size: 15px; }
 .plan-note { margin: 0; padding-bottom: 14px; }
+
+/* ---------- first run ---------- */
+body.setup .tabbar { display: none; }
+body.setup main { bottom: 0; }
+.welcome { max-width: 440px; margin: 0 auto; padding: 28px 0 calc(env(safe-area-inset-bottom) + 28px); }
+.welcome-mark { display: block; width: 64px; height: 64px; border-radius: 18px; margin-bottom: 22px; }
+.welcome h1 { font-size: 44px; font-weight: 800; letter-spacing: -.03em; line-height: 1; margin: 0 0 12px; }
+.welcome-lede { color: var(--muted); font-size: 17px; line-height: 1.5; margin: 0 0 28px; max-width: 34ch; }
+.welcome-note { color: var(--muted); font-size: 13px; line-height: 1.45; margin: 2px 2px 0; }
+.welcome-alt { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 26px; padding-top: 20px; border-top: 1px solid var(--card-2); color: var(--muted); font-size: 14px; font-weight: 600; }
