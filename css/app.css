@@ -530,3 +530,8 @@ body.setup main { bottom: 0; }
 .compare { list-style: none; margin: 4px 0 14px; padding: 12px 14px; background: var(--card-2); border-radius: 16px; display: grid; gap: 8px; font-size: 14.5px; line-height: 1.45; }
 .compare li { position: relative; padding-left: 16px; }
 .compare li::before { content: ""; position: absolute; left: 0; top: .6em; width: 6px; height: 6px; border-radius: 99px; background: var(--lime); }
+.sched-edit { flex: 1; border: 0; background: none; color: inherit; font: inherit; text-align: left; padding: 0; }
+.sched-edit small { display: block; }
+.ex { flex-wrap: wrap; }
+.ex-note { flex-basis: 100%; margin: 0; color: var(--muted); font-size: 13px; line-height: 1.4; }
+.day-name { text-align: left; }

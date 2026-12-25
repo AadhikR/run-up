@@ -24,6 +24,7 @@ A fitness tracker for your phone that brings running, gym training and body weig
 
 **Gym**
 - A weekly schedule (Push, Pull, Legs or rest days) shows on the calendar and repeats every week.
+- Each day can have its own sets, rep range, rest time and note, and a whole plan can be loaded from a file.
 - Each date gets its own record. Change a single day, copy a workout to another date, or mark a rest day.
 - A searchable list of 70 common exercises, or make your own.
 - Weight entry that matches the equipment: tap the pin on a machine stack, the plates on a barbell, or type a dumbbell weight.

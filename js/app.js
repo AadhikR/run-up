@@ -749,7 +749,8 @@ function bindPastePreview() {
 
 // ----- gym -----
 // gym.library[key] = { name, weight, sets, reps, bar, plates }: your exercises and their current weights.
-// gym.days[day] = [{ id, key }]: a weekly plan, so whatever is on Monday repeats every Monday.
+// gym.days[day] = [{ id, key, plan? }]: a weekly plan, so whatever is on Monday repeats every Monday.
+// plan = { sets, lo, hi, rest, note }: that weekday's own sets, rep range, rest time and note.
 // gym.dayNames[day] = 'Push'. gym.plates = plate weights you own. gym.bar = default bar weight.
 const DEFAULT_PLATES = [25, 20, 15, 10, 5, 2.5, 1.25];
 const lib = () => state.gym.library;
@@ -808,11 +809,16 @@ const gymDay = () => weekdayOf(ui.gymDate);
 const snap = (key) => { const x = lib()[key]; return { key, name: x.name, weight: x.weight, sets: x.sets, reps: x.reps, done: true }; };
 // A date's plan is its weekday's schedule, which repeats every week.
 const schedRest = (d) => !!state.gym.rest[d];
-const schedKeys = (d) => state.gym.days[d].filter((i) => lib()[i.key]).map((i) => i.key);
-const planFor = (date) => (schedRest(weekdayOf(date)) ? [] : schedKeys(weekdayOf(date)).map(snap));
+const schedItems = (d) => state.gym.days[d].filter((i) => lib()[i.key]);
+const schedKeys = (d) => schedItems(d).map((i) => i.key);
+const snapItem = (i) => (i.plan ? { ...snap(i.key), sets: i.plan.sets, reps: i.plan.lo, plan: { ...i.plan } } : snap(i.key));
+const planFor = (date) => (schedRest(weekdayOf(date)) ? [] : schedItems(weekdayOf(date)).map(snapItem));
+const setText = (e) => (e.plan ? `${e.plan.sets} × ${e.plan.lo}${e.plan.hi > e.plan.lo ? `–${e.plan.hi}` : ''}` : `${e.sets} × ${e.reps}`);
+// An exercise added without a weight has no history until you record one.
+const noWeight = (key, w) => !w && !state.gym.history[key];
 const isRest = (date) => { const lg = state.gym.log[date]; return lg ? !!lg.rest : schedRest(weekdayOf(date)); };
 // Unfinished days from today on show your current weights; logged days keep theirs.
-const live = (e) => { const x = lib()[e.key]; return x ? { ...e, weight: x.weight, sets: x.sets, reps: x.reps } : e; };
+const live = (e) => { const x = lib()[e.key]; return !x ? e : e.plan ? { ...e, weight: x.weight } : { ...e, weight: x.weight, sets: x.sets, reps: x.reps }; };
 function rowsFor(date) {
   const lg = state.gym.log[date];
   if (!lg) return planFor(date);
@@ -869,10 +875,11 @@ function viewGym() {
     </div>
     ${rest ? `<div class="rest-card pad">${icon('moon')}<div><b>Rest day</b><p>${log && log.rest ? `Set for ${C.fmtDate(date)} only.` : `${DAY_NAME[day]}s are rest days on your schedule.`}</p></div></div>`
     : rows.length ? `<ul class="exercises">${rows.map((r) => { const x = lib()[r.key], off = !r.done; return `<li class="ex${off ? ' off' : ''}">
-      <button class="ex-main" data-action="ex-history" data-key="${esc(r.key)}" data-date="${date}"><span class="ex-name">${esc(r.name)}</span><span class="ex-meta">${off ? "Didn't do" : `${r.sets} × ${r.reps}${!past && x && plateText(x) ? `, ${esc(plateText(x))}` : ''}`}</span></button>
-      <span class="ex-w">${kgs(r.weight)}<small>kg</small></span>
+      <button class="ex-main" data-action="ex-history" data-key="${esc(r.key)}" data-date="${date}"><span class="ex-name">${esc(r.name)}</span><span class="ex-meta">${off ? "Didn't do" : `${setText(r)}${!past && x && plateText(x) ? `, ${esc(plateText(x))}` : ''}`}</span></button>
+      <span class="ex-w">${noWeight(r.key, r.weight) ? '–' : `${kgs(r.weight)}<small>kg</small>`}</span>
       ${canLog && !finished ? `<button class="skip-btn${off ? ' on' : ''}" data-action="skip-ex" data-key="${esc(r.key)}" data-date="${date}" aria-pressed="${off}" aria-label="${off ? `Undo: mark ${esc(r.name)} as done` : `Mark ${esc(r.name)} as not done`}">${off ? 'Undo' : "Didn't do"}</button>` : ''}
       ${!past && x ? `<button class="inc-btn" data-action="increase" data-key="${esc(r.key)}" aria-label="Record an increase for ${esc(r.name)}">${icon('plus')}</button>` : ''}
+      ${!off && r.plan && (r.plan.rest || r.plan.note) ? `<p class="ex-note">${[r.plan.rest && `Rest ${r.plan.rest}.`, r.plan.note].filter(Boolean).map(esc).join(' ')}</p>` : ''}
     </li>`; }).join('')}</ul>` : `<p class="empty pad">${log ? 'Nothing on this day.' : `Nothing on your schedule for ${DAY_NAME[day]}s.`}</p>`}
     ${!rest && !finished ? `<div class="add-day pad"><button class="btn ghost wide-add" data-action="pick-open" data-date="${date}">${icon('plus')}Add exercise to this day</button></div>` : ''}
     ${changed ? `<p class="fine pad plan-note">Changed for ${C.fmtDate(date)} only. <button class="link" data-action="reset-day" data-date="${date}">Go back to the schedule</button></p>` : ''}
@@ -897,7 +904,8 @@ function scheduleSheet() {
   return `<h2 id="sheet-title">Schedule</h2>
   <p class="muted">Your usual week. Each date on the calendar starts from its weekday here, and it repeats every week. Changes you make on a single date don't change the schedule.</p>
   <ul class="lib-list">${DAYS.map((d) => { const r = schedRest(d), keys = schedKeys(d); return `<li><button class="lib-row" data-action="sched-day" data-day="${d}">
-    <span>${DAY_NAME[d]}<small>${r ? 'Rest day' : keys.length ? esc(keys.map((k) => lib()[k].name).join(', ')) : 'Nothing yet'}</small></span><b>${r ? 'Rest' : esc(state.gym.dayNames[d] || '')}</b></button></li>`; }).join('')}</ul>`;
+    <span>${DAY_NAME[d]}<small>${r ? 'Rest day' : keys.length ? esc(keys.map((k) => lib()[k].name).join(', ')) : 'Nothing yet'}</small></span><b>${r ? 'Rest' : esc(state.gym.dayNames[d] || '')}</b></button></li>`; }).join('')}</ul>
+  <label class="btn ghost wide file">Load a workout plan file<input type="file" data-action="import" hidden></label>`;
 }
 function schedDaySheet(d) {
   const r = schedRest(d), keys = schedKeys(d);
@@ -915,8 +923,83 @@ function schedDaySheet(d) {
     <button class="btn ghost" type="submit">Save name</button>
   </form>
   <h3>Exercises</h3>
-  ${keys.length ? `<ul class="lib-list">${keys.map((k) => `<li class="sched-ex"><span>${esc(lib()[k].name)}<small>${kgs(lib()[k].weight)} kg, ${lib()[k].sets} × ${lib()[k].reps}</small></span><button class="icon-btn sm" data-action="sched-rm" data-day="${d}" data-key="${esc(k)}" aria-label="Remove ${esc(lib()[k].name)} from ${DAY_NAME[d]}s">${icon('x')}</button></li>`).join('')}</ul>` : `<p class="empty">No exercises on ${DAY_NAME[d]}s yet.</p>`}
+  ${keys.length ? `<ul class="lib-list">${schedItems(d).map((i) => { const k = i.key; return `<li class="sched-ex"><button class="sched-edit" data-action="sched-plan" data-day="${d}" data-key="${esc(k)}">${esc(lib()[k].name)}<small>${noWeight(k, lib()[k].weight) ? 'No weight yet' : `${kgs(lib()[k].weight)} kg`}, ${setText(i.plan ? i : lib()[k])}${i.plan && i.plan.rest ? `, rest ${esc(i.plan.rest)}` : ''}</small></button><button class="icon-btn sm" data-action="sched-rm" data-day="${d}" data-key="${esc(k)}" aria-label="Remove ${esc(lib()[k].name)} from ${DAY_NAME[d]}s">${icon('x')}</button></li>`; }).join('')}</ul>` : `<p class="empty">No exercises on ${DAY_NAME[d]}s yet.</p>`}
   <button class="btn wide" data-action="pick-open" data-sched="${d}">${icon('plus')}Add exercise</button>`}`;
+}
+
+// Sets, rep range, rest and note for one exercise on one weekday.
+function schedPlanSheet(d, key) {
+  const x = lib()[key], p = (state.gym.days[d].find((i) => i.key === key) || {}).plan || { sets: x.sets, lo: x.reps, hi: x.reps, rest: '', note: '' };
+  return `<button class="link back-link" data-action="sched-day" data-day="${d}">${icon('back')}${DAY_NAME[d]}s</button>
+  <h2 id="sheet-title">${esc(x.name)}</h2>
+  <p class="muted">For ${DAY_NAME[d]}s only. The weight is the same on every day.</p>
+  <form data-form="sched-plan" class="form">
+    <input type="hidden" name="day" value="${d}"><input type="hidden" name="key" value="${esc(key)}">
+    <div class="three">
+      <label>Sets<input name="sets" inputmode="numeric" required value="${p.sets}"></label>
+      <label>Reps from<input name="lo" inputmode="numeric" required value="${p.lo}"></label>
+      <label>Reps to<input name="hi" inputmode="numeric" required value="${p.hi}"></label>
+    </div>
+    <label>Rest between sets<input name="rest" maxlength="20" placeholder="2 min" value="${esc(p.rest || '')}" autocomplete="off"></label>
+    <label>Note<input name="note" maxlength="80" placeholder="Optional" value="${esc(p.note || '')}" autocomplete="off"></label>
+    <button class="btn wide" type="submit">Save</button>
+  </form>`;
+}
+
+// ----- workout plan files -----
+// { type: 'run-up-plan', name, exercises: [{ name, sets, reps, weight?, equip?, pins?, plate?, count? }],
+//   days: { mon: { name, exercises: [{ name, sets, lo, hi, rest, note }] } } }
+function readPlan(data) {
+  const int = (v, max) => (Number.isInteger(v) && v > 0 && v <= max ? v : null), str = (v, n) => (typeof v === 'string' ? v.trim().slice(0, n) : '');
+  const exercises = {}, days = {};
+  for (const e of data.exercises || []) {
+    const name = str(e.name, 60);
+    if (!name) continue;
+    const stack = e.equip === 'stack' && e.plate > 0 ? { plate: Number(e.plate), count: int(e.count, 60) || DEFAULT_STACK.count, first: null } : null;
+    const pins = stack ? int(e.pins, stack.count) : null;
+    const weight = pins ? C.round(stackWeight(stack, pins), 2) : Number(e.weight) > 0 ? Number(e.weight) : 0;
+    exercises[C.exKey(name)] = { name, weight, sets: int(e.sets, 20) || 3, reps: int(e.reps, 100) || 10, equip: ['stack', 'plates'].includes(e.equip) ? e.equip : 'none', ...(stack ? { stack } : {}), pins, plates: [], bar: null };
+  }
+  for (const d of DAYS) {
+    const day = (data.days || {})[d];
+    if (!day) continue;
+    const items = (day.exercises || []).map((e) => {
+      const key = C.exKey(str(e.name, 60)), x = exercises[key];
+      if (!x) return null;
+      const lo = int(e.lo, 100) || x.reps;
+      return { key, plan: { sets: int(e.sets, 20) || x.sets, lo, hi: Math.max(lo, int(e.hi, 100) || lo), rest: str(e.rest, 20), note: str(e.note, 80) } };
+    }).filter((i, n, a) => i && a.findIndex((o) => o && o.key === i.key) === n);
+    if (items.length) days[d] = { name: str(day.name, 30), items };
+  }
+  if (!Object.keys(days).length) throw new Error('empty plan');
+  return { name: str(data.name, 60) || 'Workout plan', exercises, days };
+}
+function planSheet(pl) {
+  const ds = DAYS.filter((d) => pl.days[d]), busy = ds.filter((d) => schedKeys(d).length);
+  const known = Object.keys(pl.exercises).filter((k) => lib()[k]);
+  return `<h2 id="sheet-title">${esc(pl.name)}</h2>
+  <ul class="lib-list">${ds.map((d) => `<li class="sched-ex"><span>${DAY_NAME[d]}${pl.days[d].name ? `, ${esc(pl.days[d].name)}` : ''}<small>${esc(pl.days[d].items.map((i) => pl.exercises[i.key].name).join(', '))}</small></span></li>`).join('')}</ul>
+  ${known.length ? `<p class="fine">You already track ${esc(known.map((k) => lib()[k].name).join(', '))}. Your own weights and progress are kept.</p>` : ''}
+  ${busy.length ? `<p class="fine">You already have exercises on ${busy.map((d) => `${DAY_NAME[d]}s`).join(', ')}. Replacing changes the schedule only; logged workouts and progress stay.</p>` : ''}
+  <div class="sheet-actions">${busy.length ? `<button class="btn" data-action="plan-load" data-mode="replace">Replace those days</button><button class="btn ghost" data-action="plan-load" data-mode="add">Add to those days</button>` : `<button class="btn wide" data-action="plan-load" data-mode="replace">Add to my schedule</button>`}</div>`;
+}
+async function loadPlan(pl, mode) {
+  const g = state.gym;
+  for (const [k, x] of Object.entries(pl.exercises)) {
+    if (lib()[k]) continue;
+    lib()[k] = { ...x };
+    if (x.weight) recordLift(x.name, x.weight, x.sets, x.reps);
+  }
+  for (const d of DAYS) {
+    const day = pl.days[d];
+    if (!day) continue;
+    const keep = mode === 'add' ? g.days[d] : [], items = day.items.map((i) => ({ id: uid(), key: i.key, plan: { ...i.plan } }));
+    g.days[d] = [...keep.filter((i) => !items.some((n) => n.key === i.key)), ...items];
+    if (day.name && (mode !== 'add' || !g.dayNames[d])) g.dayNames[d] = day.name;
+    delete g.rest[d];
+  }
+  await save(); closeSheet(); go('gym'); rerender();
+  toast(`${pl.name} is on your schedule`, 4000);
 }
 
 // ----- copy a workout from one date to another -----
@@ -952,16 +1035,16 @@ async function copyWorkout(from, to, alsoSchedule) {
   if (from === to) return toast('Pick a different date to copy to.');
   const src = state.gym.log[from];
   const list = src && (src.finished || from < C.isoDate()) ? (src.exercises.some((e) => e.done) ? src.exercises.filter((e) => e.done) : src.exercises) : rowsFor(from);
-  const keys = [...new Set(list.map((e) => e.key))].filter((k) => lib()[k]);
-  if (!keys.length) return toast('There are no exercises to copy.');
+  const items = list.filter((e, i) => lib()[e.key] && list.findIndex((o) => o.key === e.key) === i).map((e) => ({ key: e.key, ...(e.plan ? { plan: { ...e.plan } } : {}) }));
+  if (!items.length) return toast('There are no exercises to copy.');
   const t = state.gym.log[to];
   if (t && t.finished && !confirm(`${C.fmtDay(to)} is already logged. Replace it with this workout?`)) return;
   const wd = weekdayOf(to);
   if (alsoSchedule) {
-    state.gym.days[wd] = keys.map((key) => ({ id: uid(), key }));
+    state.gym.days[wd] = items.map((i) => ({ id: uid(), ...i }));
     delete state.gym.rest[wd];
     delete state.gym.log[to];
-  } else state.gym.log[to] = { exercises: keys.map(snap), finished: false, custom: true, rest: false };
+  } else state.gym.log[to] = { exercises: items.map(snapItem), finished: false, custom: true, rest: false };
   ui.gymDate = to;
   await save(); closeSheet(); rerender();
   toast(`Copied to ${C.fmtDay(to)}${alsoSchedule ? `, and it's now your ${DAY_NAME[wd]} schedule` : ''}`);
@@ -1613,6 +1696,8 @@ const actions = {
     state.gym.days[d] = state.gym.days[d].filter((i) => i.key !== el.dataset.key);
     await save(); rerender(); openSheet(schedDaySheet(d), bindDayName);
   },
+  'sched-plan': (el) => openSheet(schedPlanSheet(el.dataset.day, el.dataset.key)),
+  'plan-load': (el) => ui.plan && loadPlan(ui.plan, el.dataset.mode),
   'copy-open': (el) => openSheet(copySheet(el.dataset.date), bindCopy),
   'copy-from-open': (el) => openSheet(copyFromSheet(el.dataset.date)),
   'copy-from': (el) => copyWorkout(el.dataset.from, el.dataset.to, false),
@@ -1623,7 +1708,7 @@ const actions = {
   },
   'train-day': async (el) => {
     const date = el.dataset.date, d = weekdayOf(date);
-    if (schedRest(d)) state.gym.log[date] = { exercises: schedKeys(d).map(snap), finished: false, custom: true, rest: false };
+    if (schedRest(d)) state.gym.log[date] = { exercises: schedItems(d).map(snapItem), finished: false, custom: true, rest: false };
     else delete state.gym.log[date];
     await save(); rerender();
   },
@@ -1805,6 +1890,13 @@ const forms = {
     if (n) state.gym.dayNames[f.day.value] = n; else delete state.gym.dayNames[f.day.value];
     await save(); rerender(); openSheet(schedDaySheet(f.day.value), bindDayName); toast('Name saved');
   },
+  'sched-plan': async (f) => {
+    const [sets, lo, hi] = [f.sets, f.lo, f.hi].map((i) => parseInt(i.value, 10)), d = f.day.value;
+    if (!(sets > 0 && lo > 0 && hi >= lo)) return toast('Enter sets and reps as whole numbers, lowest reps first');
+    const it = state.gym.days[d].find((i) => i.key === f.key.value);
+    if (it) it.plan = { sets, lo, hi, rest: f.rest.value.trim(), note: f.note.value.trim() };
+    await save(); rerender(); openSheet(schedDaySheet(d), bindDayName); toast('Saved');
+  },
   'add-plate': async (f) => {
     const p = num(f.p.value);
     if (!(p > 0 && p <= 100)) return toast('Enter a plate weight in kg, like 7.5');
@@ -1888,6 +1980,11 @@ const forms = {
 async function importBackup(file) {
   try {
     const data = JSON.parse(await file.text());
+    if (data && data.type === 'run-up-plan') {
+      if (!state.profile.onboarded) return toast('Finish setting up first, then load the plan from Gym, Schedule.', 5000);
+      ui.plan = readPlan(data);
+      return openSheet(planSheet(ui.plan));
+    }
     if (!data || !Array.isArray(data.weights) || !data.profile) throw new Error();
     // Merge, never replace: nothing already in the app is lost.
     const have = new Set(state.weights.map((w) => w.date));
@@ -1898,7 +1995,13 @@ async function importBackup(file) {
     state.runs.push(...newR);
     for (const [k, v] of Object.entries(data.profile || {})) if (state.profile[k] == null || state.profile[k] === '') state.profile[k] = v;
     if (data.gym) {
-      for (const d of DAYS) if (!state.gym.days[d].length && data.gym.days && data.gym.days[d]) state.gym.days[d] = data.gym.days[d];
+      for (const d of DAYS) if (!state.gym.days[d].length && data.gym.days && data.gym.days[d]) {
+        state.gym.days[d] = data.gym.days[d];
+        if (data.gym.rest && data.gym.rest[d]) state.gym.rest[d] = true;
+      }
+      for (const [k, x] of Object.entries(data.gym.library || {})) if (!lib()[k]) lib()[k] = x;
+      for (const [d, n] of Object.entries(data.gym.dayNames || {})) if (!state.gym.dayNames[d]) state.gym.dayNames[d] = n;
+      if (data.gym.stack && !state.gym.stack) state.gym.stack = data.gym.stack;
       for (const [k, h] of Object.entries(data.gym.history || {})) if (!state.gym.history[k]) state.gym.history[k] = h;
       for (const [d, lg] of Object.entries(data.gym.log || {})) if (!state.gym.log[d]) state.gym.log[d] = lg;
       const sd = new Set(state.gym.sessions.map((x) => x.date));
@@ -1909,7 +2012,7 @@ async function importBackup(file) {
     state.profile.onboarded = true;
     await save(); closeSheet(); render();
     toast(`Restored ${newW.length} weigh-in${newW.length === 1 ? '' : 's'} and ${newR.length} run${newR.length === 1 ? '' : 's'}`, 4000);
-  } catch { toast('That file isn’t a Run Up backup.'); }
+  } catch { toast('That file isn’t a Run Up backup or workout plan.'); }
 }
 
 // ---------- events ----------
